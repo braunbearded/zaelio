@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.11
+
 - Reject field type changes that conflict with any saved session value, using the same validation as backup import. Roll back the entire tracker edit, preserve record values/identity/timestamps and allow editor correction/retry with a de/en/es error. Compatible changes, including key renames, keep backups importable; no automatic value conversion or schema change.
 
 - Centralize repeated UI font sizes as nominal semantic SP roles in AppUi and reuse them across overview/filter, editor, session controls and settings previews. Preserve existing sizes, colors, weights and single app/system scaling; test all app font sizes with normal/large system text on API 23/34.
