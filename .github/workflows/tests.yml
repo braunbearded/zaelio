@@ -1,4 +1,4 @@
-name: Version PR APK
+name: PR checks and version APK
 
 on:
   pull_request:
@@ -9,23 +9,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: version-preview-${{ github.event.pull_request.number }}
+  group: pr-checks-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
   build:
-    if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.head_ref, 'v')
     runs-on: ubuntu-latest
     outputs:
       apk-url: ${{ steps.apk.outputs.artifact-url }}
       sha: ${{ steps.source.outputs.sha }}
       version: ${{ steps.source.outputs.version }}
+      preview: ${{ steps.source.outputs.preview }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
@@ -33,22 +32,30 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Check release preparation and source
+      - name: Check optional version preview
         id: source
+        if: github.event.pull_request.head.repo.full_name == github.repository
         env:
           VERSION_BRANCH: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          python3 scripts/release_ci.py "$VERSION_BRANCH" >> "$GITHUB_OUTPUT"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [[ "$VERSION_BRANCH" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-/].*)?$ ]]; then
+            {
+              python3 scripts/release_ci.py "$VERSION_BRANCH" --base-ref "$BASE_SHA"
+              echo "sha=$(git rev-parse HEAD)"
+              echo "preview=true"
+            } >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Test release tooling
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
-      - name: Test and build debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug
+      - name: Test, lint and build debug APK
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         id: apk
+        if: steps.source.outputs.preview == 'true'
         with:
           name: zaelio-debug-${{ github.run_id }}-${{ github.run_attempt }}
           path: app/build/outputs/apk/debug/zaelio-debug.apk
@@ -56,6 +63,9 @@ jobs:
 
   comment:
     needs: build
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.build.outputs.preview == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read

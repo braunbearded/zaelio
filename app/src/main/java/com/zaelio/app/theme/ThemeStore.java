@@ -1,11 +1,19 @@
 package com.zaelio.app.theme;
 
+import android.app.Activity;
 import android.content.res.Configuration;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.ColorUtils;
+import androidx.core.os.ConfigurationCompat;
+
 import com.zaelio.app.I18n;
+import com.zaelio.app.R;
+
+import java.util.Locale;
 
 public final class ThemeStore {
     private static final String PREFS_NAME = "app_settings";
@@ -29,6 +37,25 @@ public final class ThemeStore {
             0xff7c3aed,
             0xffdb2777,
             0xff4f46e5
+    };
+
+    private static final int[] ACCENT_TEXT_LIGHT = {
+            R.color.accent_text_blue_light, R.color.accent_text_teal_light, R.color.accent_text_green_light,
+            R.color.accent_text_orange_light, R.color.accent_text_red_light, R.color.accent_text_violet_light,
+            R.color.accent_text_pink_light, R.color.accent_text_indigo_light
+    };
+    private static final int[] ACCENT_TEXT_DARK = {
+            R.color.accent_text_blue_dark, R.color.accent_text_teal_dark, R.color.accent_text_green_dark,
+            R.color.accent_text_orange_dark, R.color.accent_text_red_dark, R.color.accent_text_violet_dark,
+            R.color.accent_text_pink_dark, R.color.accent_text_indigo_dark
+    };
+    private static final int[] ACCENT_STYLE_LIGHT = {
+            R.style.AccentBlueLight, R.style.AccentTealLight, R.style.AccentGreenLight, R.style.AccentOrangeLight,
+            R.style.AccentRedLight, R.style.AccentVioletLight, R.style.AccentPinkLight, R.style.AccentIndigoLight
+    };
+    private static final int[] ACCENT_STYLE_DARK = {
+            R.style.AccentBlueDark, R.style.AccentTealDark, R.style.AccentGreenDark, R.style.AccentOrangeDark,
+            R.style.AccentRedDark, R.style.AccentVioletDark, R.style.AccentPinkDark, R.style.AccentIndigoDark
     };
 
     private static final String[] ACCENT_NAMES = {
@@ -95,7 +122,36 @@ public final class ThemeStore {
     }
 
     public String resolvedLanguage() {
-        return I18n.resolveLanguage(language());
+        return locale().getLanguage();
+    }
+
+    public Locale locale() {
+        // Material date strings use the process locale; System must not read that app override.
+        Locale system = ConfigurationCompat.getLocales(appContext.getResources().getConfiguration()).get(0);
+        String resolved = I18n.resolveLanguage(I18n.SYSTEM.equals(language()) ? system.getLanguage() : language());
+        return I18n.SYSTEM.equals(language()) && resolved.equals(system.getLanguage())
+                ? system : Locale.forLanguageTag(resolved);
+    }
+
+    public Context configuredContext(Context base) {
+        Configuration configuration = new Configuration(base.getResources().getConfiguration());
+        configuration.setLocale(locale());
+        configuration.uiMode = (configuration.uiMode & ~Configuration.UI_MODE_NIGHT_MASK)
+                | (darkMode() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
+        return base.createConfigurationContext(configuration);
+    }
+
+    public boolean nativeConfigurationMatches(Context context) {
+        Configuration configuration = context.getResources().getConfiguration();
+        return locale().equals(ConfigurationCompat.getLocales(configuration).get(0))
+                && ((configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES) == darkMode();
+    }
+
+    public void applyNativeTheme(Activity activity) {
+        int style = darkMode() ? R.style.AppTheme_Dark : R.style.AppTheme_Light;
+        activity.setTheme(style);
+        activity.getTheme().applyStyle(style, true);
+        activity.getTheme().applyStyle((darkMode() ? ACCENT_STYLE_DARK : ACCENT_STYLE_LIGHT)[accentIndex()], true);
     }
 
     public boolean isSystemDark() {
@@ -121,6 +177,25 @@ public final class ThemeStore {
             return ACCENT_COLORS[0];
         }
         return ACCENT_COLORS[index];
+    }
+
+    public int accentTextColor() {
+        return accentTextColor(accentIndex());
+    }
+
+    public int accentTextColor(int index) {
+        int valid = index < 0 || index >= ACCENT_COLORS.length ? 0 : index;
+        return ContextCompat.getColor(appContext, (darkMode() ? ACCENT_TEXT_DARK : ACCENT_TEXT_LIGHT)[valid]);
+    }
+
+    public int onAccentColor() {
+        return onAccentColor(accentIndex());
+    }
+
+    public int onAccentColor(int index) {
+        int accent = accentColor(index);
+        return ColorUtils.calculateContrast(Color.WHITE, accent) >= ColorUtils.calculateContrast(Color.BLACK, accent)
+                ? Color.WHITE : Color.BLACK;
     }
 
     public String accentName(int index) {
@@ -219,6 +294,10 @@ public final class ThemeStore {
 
     public int cautionFillColor() {
         return darkMode() ? 0xff3f1d1d : 0xfffff5f5;
+    }
+
+    public int dangerTextColor() {
+        return darkMode() ? 0xfffda29b : 0xffb42318;
     }
 
     public int cautionStrokeColor() {

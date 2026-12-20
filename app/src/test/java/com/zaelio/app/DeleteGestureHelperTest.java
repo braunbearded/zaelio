@@ -108,11 +108,10 @@ public class DeleteGestureHelperTest {
         target.setBackground(background);
         int[] selected = {0};
         Runnable[] restore = {null};
-        boolean[] skipClick = {false};
         DeleteGestureHelper.attach(activity, theme, ui, target, target, (reset, animate) -> {
             selected[0]++;
             restore[0] = reset;
-        }, skipClick);
+        });
         int[][] ignoredSwipes = {{160, 0}, {-100, 0}, {-160, 200}};
         for (int[] swipe : ignoredSwipes) {
             touch(target, MotionEvent.ACTION_DOWN, 0, 0);
@@ -126,7 +125,6 @@ public class DeleteGestureHelperTest {
         touch(target, MotionEvent.ACTION_UP, -ui.px(160), 0);
 
         assertEquals(1, selected[0]);
-        assertTrue(skipClick[0]);
         assertTrue((target.getPaintFlags() & Paint.STRIKE_THRU_TEXT_FLAG) != 0);
         assertNotNull(restore[0]);
         restore[0].run();
@@ -138,7 +136,7 @@ public class DeleteGestureHelperTest {
     public void cancelledSwipeNeverSelectsDeleteCandidate() {
         int[] selected = {0};
         DeleteGestureHelper.attach(activity, theme, ui, target, target,
-                (restore, animate) -> selected[0]++, null);
+                (restore, animate) -> selected[0]++);
         touch(target, MotionEvent.ACTION_DOWN, 0, 0);
         touch(target, MotionEvent.ACTION_MOVE, -ui.px(160), 0);
 
@@ -164,7 +162,7 @@ public class DeleteGestureHelperTest {
         DeleteGestureHelper.attachToTree(activity, theme, ui, root, root, (restore, animate) -> {
             selected[0]++;
             restore.run();
-        }, null, excluded);
+        }, excluded);
         long wait = ViewConfiguration.getLongPressTimeout() + 501L;
         touch(interactive, MotionEvent.ACTION_DOWN, 0, 0);
         interactive.setPressed(true);
@@ -182,6 +180,43 @@ public class DeleteGestureHelperTest {
 
         assertEquals(1, selected[0]);
         touch(target, MotionEvent.ACTION_UP, 0, 0);
+    }
+
+    @Test
+    public void tapsClickExactlyOnceAndGesturesNeverClickOrSwallowTheNextTap() {
+        target.setText("Interactive row");
+        target.layout(0, 0, 500, 200);
+        int[] clicks = {0};
+        int[] deletes = {0};
+        target.setOnClickListener(v -> clicks[0]++);
+        DeleteGestureHelper.attach(activity, theme, ui, target, target, (restore, animate) -> {
+            deletes[0]++;
+            restore.run();
+        });
+        touch(target, MotionEvent.ACTION_DOWN, 50, 50);
+        touch(target, MotionEvent.ACTION_UP, 50, 50);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(1, clicks[0]);
+        touch(target, MotionEvent.ACTION_DOWN, 50, 50);
+        touch(target, MotionEvent.ACTION_MOVE, 50 - ui.px(160), 50);
+        touch(target, MotionEvent.ACTION_UP, 50 - ui.px(160), 50);
+        assertEquals(1, deletes[0]);
+        touch(target, MotionEvent.ACTION_DOWN, 50, 50);
+        touch(target, MotionEvent.ACTION_CANCEL, 50, 50);
+        assertEquals(1, clicks[0]);
+        touch(target, MotionEvent.ACTION_DOWN, 50, 50);
+        target.setPressed(true);
+        shadowOf(Looper.getMainLooper()).idleFor(ViewConfiguration.getLongPressTimeout() + 501L, TimeUnit.MILLISECONDS);
+        touch(target, MotionEvent.ACTION_UP, 50, 50);
+        assertEquals(2, deletes[0]);
+        assertEquals(1, clicks[0]);
+        touch(target, MotionEvent.ACTION_DOWN, 50, 50);
+        touch(target, MotionEvent.ACTION_UP, 50, 50);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(2, clicks[0]);
+        target.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(3, clicks[0]);
     }
 
     private void clickDialogButton(String label) {

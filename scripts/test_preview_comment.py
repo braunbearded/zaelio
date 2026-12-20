@@ -46,7 +46,8 @@ class PreviewCommentTest(unittest.TestCase):
 
     def test_comment_uses_validated_version_and_never_checks_out_pr_code(self):
         self.assertIn('version: ${{ steps.source.outputs.version }}', WORKFLOW)
-        self.assertIn('python3 scripts/release_ci.py "$VERSION_BRANCH" >> "$GITHUB_OUTPUT"', WORKFLOW)
+        self.assertIn('python3 scripts/release_ci.py "$VERSION_BRANCH"', WORKFLOW)
+        self.assertIn('} >> "$GITHUB_OUTPUT"', WORKFLOW)
         comment_job = WORKFLOW.split('\n  comment:', 1)[1]
         self.assertIn('RELEASE_VERSION: ${{ needs.build.outputs.version }}', comment_job)
         self.assertNotIn('actions/checkout', comment_job)

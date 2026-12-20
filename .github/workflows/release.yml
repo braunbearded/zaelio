@@ -8,10 +8,6 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: release-${{ github.event.pull_request.head.ref }}
-  cancel-in-progress: false
-
 jobs:
   release:
     if: >-
@@ -21,6 +17,9 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'v')
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-${{ github.repository }}
+      cancel-in-progress: false
     environment: release
     env:
       VERSION_BRANCH: ${{ github.event.pull_request.head.ref }}
@@ -42,7 +41,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           git merge-base --is-ancestor "$RELEASE_SHA" origin/main
-          python3 scripts/release_ci.py "$VERSION_BRANCH" >> "$GITHUB_OUTPUT"
+          python3 scripts/release_ci.py "$VERSION_BRANCH" --base-ref "$RELEASE_SHA^1" >> "$GITHUB_OUTPUT"
 
       - name: Test release tooling
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
@@ -94,7 +93,22 @@ jobs:
             git push origin "refs/tags/$RELEASE_TAG"
           fi
           if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" app/build/outputs/apk/release/zaelio.apk --clobber
+            asset_count=$(gh release view "$RELEASE_TAG" --json assets --jq '[.assets[] | select(.name == "zaelio.apk")] | length')
+            if [ "$asset_count" = 1 ]; then
+              download_dir=$(mktemp -d)
+              trap 'rm -rf "$download_dir"' EXIT
+              gh release download "$RELEASE_TAG" --pattern zaelio.apk --dir "$download_dir"
+              if ! cmp -s app/build/outputs/apk/release/zaelio.apk "$download_dir/zaelio.apk"; then
+                echo "::error::Published APK differs from this build; refusing to replace it"
+                exit 1
+              fi
+              echo "Published APK is byte-identical; keeping the existing asset"
+            elif [ "$asset_count" = 0 ]; then
+              gh release upload "$RELEASE_TAG" app/build/outputs/apk/release/zaelio.apk
+            else
+              echo "::error::Unexpected APK asset count; refusing to publish"
+              exit 1
+            fi
           else
             gh release create "$RELEASE_TAG" \
               app/build/outputs/apk/release/zaelio.apk \

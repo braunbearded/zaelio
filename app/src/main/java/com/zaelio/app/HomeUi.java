@@ -1,5 +1,6 @@
 package com.zaelio.app;
 
+import androidx.appcompat.content.res.AppCompatResources;
 import androidx.fragment.app.FragmentActivity;
 
 import android.view.Gravity;
@@ -56,13 +57,15 @@ public final class HomeUi {
         }
         List<Session> sessions = sessionOptions.sessions(all, byId, System.currentTimeMillis(), new Locale(theme.resolvedLanguage()));
         LinearLayout box = overviewList(body, true, sessionOptions, trackers, all, sessions.size(), all.size());
+        Map<Long, Map<Long, FieldRecord>> records = db.records(sessions);
         for (Session session : sessions) {
             Tracker tracker = byId.get(session.trackerId);
 
             LinearLayout card = overviewCard(
                     tracker.name,
                     date(session.createdAt),
-                    preview(session.id, tracker),
+                    preview(records.get(session.id), tracker),
+                    ui.t("Session öffnen"),
                     () -> openSession.accept(session.id),
                     null,
                     (restore, animateDelete) -> confirmDeleteSession(session, restore, animateDelete),
@@ -88,6 +91,7 @@ public final class HomeUi {
                     tracker.name == null || tracker.name.trim().isEmpty() ? ui.t("Unbenannter Tracker") : tracker.name,
                     null,
                     fieldPreview(tracker),
+                    ui.t("Tracker bearbeiten"),
                     () -> editTracker.accept(tracker.id),
                     () -> duplicateTracker(tracker),
                     (restore, animateDelete) -> confirmDeleteTracker(tracker, restore, animateDelete),
@@ -115,7 +119,7 @@ public final class HomeUi {
         LinearLayout header = new LinearLayout(activity);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(ui.spaceL(), ui.spaceM(), ui.spaceL(), ui.spaceS());
-        header.addView(ui.text(sessionsTab ? "Sessions" : "Tracker", 24, theme.primaryTextColor(), true));
+        header.addView(ui.text(ui.t(sessionsTab ? "Sessions" : "Tracker"), ui.textOverviewTitleSp(), theme.primaryTextColor(), true));
         header.addView(ui.metaText(String.format(new Locale(theme.resolvedLanguage()),
                 ui.t(sessionsTab ? "%d von %d Sessions" : "%d von %d Trackern"), visible, total)));
         LinearLayout filterPanel = createCard();
@@ -124,19 +128,19 @@ public final class HomeUi {
         controls.setBaselineAligned(false);
         MaterialButton filter = (MaterialButton) ui.button(ui.t("Filter")
                 + (options.filterCount() == 0 ? "" : " (" + options.filterCount() + ")"),
-                theme.surfaceColor(), theme.accentColor(), theme.borderColor());
-        filter.setIcon(activity.getDrawable(R.drawable.ic_filter_24));
-        filter.setIconTint(android.content.res.ColorStateList.valueOf(theme.accentColor()));
+                theme.surfaceColor(), theme.accentTextColor(), theme.borderColor());
+        filter.setIcon(AppCompatResources.getDrawable(activity, R.drawable.ic_filter_24));
+        filter.setIconTint(android.content.res.ColorStateList.valueOf(theme.accentTextColor()));
         filter.setOnClickListener(v -> filters.show(options, sessionsTab, trackers, sessions));
         filter.setPadding(ui.spaceS(), 0, ui.spaceS(), 0);
         LinearLayout.LayoutParams filterLp = new LinearLayout.LayoutParams(0, -1, 1);
         filterLp.rightMargin = ui.spaceS();
         controls.addView(filter, filterLp);
         MaterialButton sort = (MaterialButton) ui.button(OverviewOptions.SORT_LABELS[options.sort],
-                theme.surfaceColor(), theme.accentColor(), theme.borderColor());
-        sort.setIcon(activity.getDrawable(R.drawable.ic_expand_more_24));
+                theme.surfaceColor(), theme.accentTextColor(), theme.borderColor());
+        sort.setIcon(AppCompatResources.getDrawable(activity, R.drawable.ic_expand_more_24));
         sort.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_END);
-        sort.setIconTint(android.content.res.ColorStateList.valueOf(theme.accentColor()));
+        sort.setIconTint(android.content.res.ColorStateList.valueOf(theme.accentTextColor()));
         sort.setOnClickListener(v -> {
             AppUi.ActionItem[] items = new AppUi.ActionItem[OverviewOptions.SORT_LABELS.length];
             for (int i = 0; i < items.length; i++) {
@@ -185,9 +189,10 @@ public final class HomeUi {
         panelLp.topMargin = panelLp.bottomMargin = ui.spaceXs();
         layout.addView(filterPanel, panelLp);
         ScrollView scroll = createScrollView();
-        LinearLayout box = createListBox(scroll);
-        layout.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        body.addView(layout, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout box = createListBox();
+        layout.addView(box, new LinearLayout.LayoutParams(-1, -2));
+        scroll.addView(layout);
+        body.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         return box;
     }
 
@@ -197,48 +202,39 @@ public final class HomeUi {
         return scrollView;
     }
 
-    private LinearLayout createListBox(ScrollView scrollView) {
+    private LinearLayout createListBox() {
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(ui.spaceL(), ui.spaceM(), ui.spaceL(), ui.bottomSafePadding());
-        scrollView.addView(box);
+        box.setPadding(ui.spaceL(), ui.spaceM(), ui.spaceL(), ui.floatingActionClearance());
         return box;
     }
 
-    private LinearLayout overviewCard(String title, String meta, String previewText, Runnable open,
+    private LinearLayout overviewCard(String title, String meta, String previewText, String openDescription, Runnable open,
                                       Runnable duplicateAction, BiConsumer<Runnable, Runnable> deleteAction,
                                       LinearLayout reorderContainer, Runnable onReorder) {
         LinearLayout card = createCard();
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
 
-        final boolean[] skipClick = new boolean[1];
-        card.setOnClickListener(v -> {
-            if (skipClick[0]) {
-                skipClick[0] = false;
-                return;
-            }
-            open.run();
-        });
-        DeleteGestureHelper.attach(activity, theme, ui, card, card, deleteAction, skipClick);
+        String entry = title + (meta == null ? "" : ", " + meta);
+        card.setContentDescription(openDescription + ": " + entry + ", " + previewText);
+        card.setOnClickListener(v -> open.run());
+        DeleteGestureHelper.attach(activity, theme, ui, card, card, deleteAction);
 
-        TextView handle = onReorder == null ? null : ui.listIcon("⠿");
-        if (handle != null) {
-            handle.setContentDescription(ui.t("Verschieben"));
-        }
+        TextView handle = onReorder == null ? null : ui.listIcon("⠿", ui.t("Verschieben") + ": " + entry);
 
         LinearLayout content = ui.twoLineText(ui.titleText(title), meta == null || meta.isEmpty() ? null : ui.metaText(meta));
 
-        TextView preview = ui.text(previewText, 14, theme.primaryTextColor(), false);
+        TextView preview = ui.text(previewText, ui.textBodySp(), theme.primaryTextColor(), false);
         preview.setLineSpacing(0f, 1.15f);
         preview.setMaxLines(2);
         preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
         content.addView(preview);
 
-        TextView menu = ui.listIcon("...");
-        menu.setOnClickListener(v -> showCardMenu(menu, duplicateAction, () -> deleteAction.accept(null, () -> DeleteGestureHelper.animateDelete(ui, card))));
+        TextView menu = ui.listIcon("...", ui.t("Aktionen") + ": " + entry);
+        menu.setOnClickListener(v -> showCardMenu(duplicateAction, () -> deleteAction.accept(null, () -> DeleteGestureHelper.animateDelete(ui, card))));
 
-        TextView arrow = ui.listIcon("›");
+        TextView arrow = ui.listIcon("›", openDescription + ": " + entry);
         arrow.setOnClickListener(v -> open.run());
 
         card.addView(ui.listRow(handle, content, menu, arrow), new LinearLayout.LayoutParams(-1, -2));
@@ -254,12 +250,12 @@ public final class HomeUi {
         return card;
     }
 
-    private void showCardMenu(View anchor, Runnable duplicate, Runnable delete) {
+    private void showCardMenu(Runnable duplicate, Runnable delete) {
         if (duplicate == null) {
-            ui.showActionMenu("Aktionen", ui.action("Löschen", delete));
+            ui.showActionMenu("Aktionen", ui.deleteAction("Löschen", delete));
             return;
         }
-        ui.showActionMenu("Aktionen", ui.action("Duplizieren", duplicate), ui.action("Löschen", delete));
+        ui.showActionMenu("Aktionen", ui.action("Duplizieren", duplicate), ui.deleteAction("Löschen", delete));
     }
 
     private LinearLayout.LayoutParams cardLayoutParams() {
@@ -271,12 +267,12 @@ public final class HomeUi {
     private LinearLayout emptyState(String titleText, String bodyText) {
         LinearLayout empty = ui.altCard();
 
-        TextView emptyTitle = ui.tv(titleText, 18);
+        TextView emptyTitle = ui.tv(ui.t(titleText), ui.textSectionTitleSp());
         emptyTitle.setPadding(0, 0, 0, ui.spaceXs());
         empty.addView(emptyTitle);
 
         if (bodyText != null && !bodyText.isEmpty()) {
-            TextView emptyBody = ui.bodyText(bodyText);
+            TextView emptyBody = ui.bodyText(ui.t(bodyText));
             empty.addView(emptyBody);
         }
 
@@ -298,7 +294,7 @@ public final class HomeUi {
     }
 
     private void confirmDeleteSession(Session session, Runnable restore, Runnable animateDelete) {
-        DeleteGestureHelper.runDelete(activity, ui, "Session löschen", "Diese Session wirklich löschen?",
+        DeleteGestureHelper.runDelete(activity, ui, "Session löschen", ui.t("Diese Session wirklich löschen?"),
                 restore, animateDelete, () -> {
                     db.deleteSession(session.id);
                     refresh.run();
@@ -323,8 +319,7 @@ public final class HomeUi {
         }
     }
 
-    private String preview(long sessionId, Tracker tracker) {
-        java.util.Map<Long, FieldRecord> records = db.records(sessionId);
+    private String preview(Map<Long, FieldRecord> records, Tracker tracker) {
         StringBuilder builder = new StringBuilder();
         for (FieldDefinition field : tracker.fields) {
             FieldRecord record = records.get(field.id);
@@ -341,7 +336,7 @@ public final class HomeUi {
             if (builder.length() > 0) {
                 builder.append(" · ");
             }
-            builder.append(field.label == null || field.label.trim().isEmpty() ? field.key : ui.t(field.label))
+            builder.append(field.label == null || field.label.trim().isEmpty() ? field.key : field.label)
                     .append(": ")
                     .append(formatValue(field, value));
             if (builder.length() > 110) {
@@ -357,8 +352,7 @@ public final class HomeUi {
             return FormatUtil.formatMs(millis);
         }
         if ("float".equals(field.type) && value instanceof Number) {
-            return String.format(java.util.Locale.US, "%." + field.decimals + "f", ((Number) value).doubleValue())
-;
+            return String.format(java.util.Locale.US, "%." + field.decimals + "f", ((Number) value).doubleValue());
         }
         return String.valueOf(value);
     }
@@ -373,7 +367,7 @@ public final class HomeUi {
             if (builder.length() > 0) {
                 builder.append(" · ");
             }
-            builder.append(field.label == null || field.label.trim().isEmpty() ? ui.t("Ohne Label") : ui.t(field.label));
+            builder.append(field.label == null || field.label.trim().isEmpty() ? ui.t("Ohne Label") : field.label);
             if (builder.length() > 90) {
                 break;
             }

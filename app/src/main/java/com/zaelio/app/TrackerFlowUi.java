@@ -5,11 +5,11 @@ import android.content.res.ColorStateList;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.text.InputType;
 import android.widget.Filter;
 import android.view.Gravity;
-import android.view.TouchDelegate;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
@@ -53,6 +53,14 @@ public final class TrackerFlowUi {
     private final Map<String, Long> timers = new HashMap<>();
     private final FieldInputUi fieldInputUi;
     private LinearLayout root;
+    private Runnable pendingSessionSave;
+    private Runnable activeSessionFlush;
+    private Runnable activeEditorFlush;
+    private Runnable pendingEditorSave;
+    private boolean editorDirty;
+    private final List<Runnable> pendingEditorRemovals = new ArrayList<>();
+    private String screen = "";
+    private long screenId = -1;
 
     public TrackerFlowUi(Activity activity, TrackingDatabase db, ThemeStore theme, AppUi ui,
                          Handler handler, Runnable backToSessions, Runnable backToTrackers,
@@ -69,14 +77,118 @@ public final class TrackerFlowUi {
     }
 
     public void clearTimers() {
-        timers.clear();
+        fieldInputUi.clearTimers();
+    }
+
+    public boolean flushSession() {
+        if (activeSessionFlush == null) {
+            return true;
+        }
+        try {
+            fieldInputUi.updateTimers();
+            activeSessionFlush.run();
+            return true;
+        } catch (Exception e) {
+            Toast.makeText(activity, ui.t("Speichern fehlgeschlagen: ") + ui.t(e.getMessage()), Toast.LENGTH_LONG).show();
+            return false;
+        }
+    }
+
+    public boolean flushChanges() {
+        return flushEditor() && flushSession();
+    }
+
+    private boolean flushEditor() {
+        for (Runnable removal : new ArrayList<>(pendingEditorRemovals)) {
+            if (pendingEditorRemovals.remove(removal)) removal.run();
+        }
+        if (pendingEditorSave != null) {
+            handler.removeCallbacks(pendingEditorSave);
+            pendingEditorSave = null;
+        }
+        try {
+            if (editorDirty && activeEditorFlush != null) activeEditorFlush.run();
+            return true;
+        } catch (Exception e) {
+            Toast.makeText(activity, ui.t("Speichern fehlgeschlagen: ") + ui.t(e.getMessage()), Toast.LENGTH_LONG).show();
+            return false;
+        }
+    }
+
+    public boolean hasOpenScreen() {
+        return !screen.isEmpty();
+    }
+
+    public void saveState(Bundle state) {
+        flushEditor();
+        state.putString("flowScreen", screen);
+        state.putLong("flowId", screenId);
+    }
+
+    public boolean restoreState(Bundle state) {
+        if (state == null) return false;
+        switch (state.getString("flowScreen", "")) {
+            case "choose": chooseTracker(); return true;
+            case "session": openSession(state.getLong("flowId")); return true;
+            case "editor":
+                long id = state.getLong("flowId", -1);
+                if (id == -1) createTracker(); else editTracker(id);
+                return true;
+            default: return false;
+        }
+    }
+
+    public void closeScreen() {
+        if (pendingEditorSave != null) handler.removeCallbacks(pendingEditorSave);
+        pendingEditorSave = null;
+        activeEditorFlush = null;
+        editorDirty = false;
+        pendingEditorRemovals.clear();
+        screen = "";
+        screenId = -1;
+        if (pendingSessionSave != null) {
+            handler.removeCallbacks(pendingSessionSave);
+            pendingSessionSave = null;
+        }
+        activeSessionFlush = null;
+        clearTimers();
     }
 
     public void chooseTracker() {
+        readScreen("choose", -1, this::showTrackerSelection, this::chooseTracker, backToSessions);
+    }
+
+    public void editTracker(long id) {
+        readScreen("editor", id, () -> showTrackerEditor(id), () -> editTracker(id), backToTrackers);
+    }
+
+    public void openSession(long id) {
+        readScreen("session", id, () -> showSession(id), () -> openSession(id), backToSessions);
+    }
+
+    private void readScreen(String target, long id, Runnable render, Runnable retry, Runnable back) {
+        try {
+            render.run();
+        } catch (android.database.sqlite.SQLiteBlobTooBigException e) {
+            closeScreen();
+            screen = target;
+            screenId = id;
+            setBackAction.accept(back);
+            base();
+            LinearLayout body = ui.screenBody(root, "session".equals(target) ? "Session"
+                    : "choose".equals(target) ? "Tracker auswählen" : "Tracker bearbeiten", back);
+            body.addView(ui.readErrorCard(retry));
+        }
+    }
+
+    private void showTrackerSelection() {
+        if (!flushChanges()) return;
+        closeScreen();
+        screen = "choose";
         List<Tracker> trackers = db.trackers();
         setBackAction.accept(backToSessions);
         base();
-        root.addView(ui.appBar("Tracker auswählen", false, null));
+        root.addView(ui.appBar(ui.t("Tracker auswählen"), false, null));
 
         ScrollView scrollView = new ScrollView(activity);
         scrollView.setFillViewport(true);
@@ -86,7 +198,7 @@ public final class TrackerFlowUi {
         box.setPadding(ui.spaceL(), ui.spaceM(), ui.spaceL(), ui.spaceL());
         scrollView.addView(box);
 
-        TextView intro = ui.bodyText("Wähle einen Tracker für die neue Session.");
+        TextView intro = ui.bodyText(ui.t("Wähle einen Tracker für die neue Session."));
         intro.setPadding(ui.spaceXs(), ui.spaceXs(), ui.spaceXs(), ui.spaceM());
         box.addView(intro);
 
@@ -116,7 +228,10 @@ public final class TrackerFlowUi {
     }
 
     private View selectionRow(String title) {
-        LinearLayout row = ui.listRow(null, ui.twoLineText(ui.titleText(title), null), ui.listIcon("›"));
+        TextView open = ui.listIcon("›", ui.t("Neue Session") + ": " + title);
+        LinearLayout row = ui.listRow(null, ui.twoLineText(ui.titleText(title), null), open);
+        open.setOnClickListener(v -> row.performClick());
+        row.setContentDescription(ui.t("Neue Session") + ": " + title);
         row.setPadding(ui.spaceL(), ui.spaceMl(), ui.spaceL(), ui.spaceMl());
         row.setBackground(ui.makeRoundedCard(theme.surfaceAltColor(), theme.borderColor()));
         return row;
@@ -126,7 +241,8 @@ public final class TrackerFlowUi {
         openTrackerEditor(-1, templateTracker(), true);
     }
 
-    public void editTracker(long id) {
+    private void showTrackerEditor(long id) {
+        if (!flushChanges()) return;
         Tracker tracker = db.readTracker(id);
         if (tracker == null) {
             Toast.makeText(activity, ui.t("Tracker nicht gefunden"), Toast.LENGTH_SHORT).show();
@@ -136,7 +252,9 @@ public final class TrackerFlowUi {
         openTrackerEditor(id, tracker, false);
     }
 
-    public void openSession(long sessionId) {
+    private void showSession(long sessionId) {
+        if (!flushChanges()) return;
+        closeScreen();
         Session session = db.session(sessionId);
         if (session == null) {
             Toast.makeText(activity, ui.t("Session nicht gefunden"), Toast.LENGTH_SHORT).show();
@@ -155,14 +273,18 @@ public final class TrackerFlowUi {
     }
 
     private void openTrackerEditor(long id, Tracker tracker, boolean isNew) {
+        if (!flushChanges()) return;
+        closeScreen();
         if (!isNew && db.readTracker(id) == null) {
             Toast.makeText(activity, ui.t("Tracker nicht gefunden"), Toast.LENGTH_SHORT).show();
             backToTrackers.run();
             return;
         }
 
+        screen = "editor";
+        screenId = id;
         base();
-        root.addView(ui.appBar(isNew ? "Neuer Tracker" : "Tracker bearbeiten", !isNew, v -> showTrackerMenu(id)));
+        root.addView(ui.appBar(ui.t(isNew ? "Neuer Tracker" : "Tracker bearbeiten"), !isNew, v -> showTrackerMenu(id)));
 
         ScrollView scrollView = new ScrollView(activity);
         scrollView.setFillViewport(true);
@@ -187,12 +309,12 @@ public final class TrackerFlowUi {
         fieldsHeader.setPadding(ui.spaceM(), ui.spaceS(), ui.spaceS(), ui.spaceS());
         fieldsHeader.setBackground(ui.makeRoundedCard(theme.surfaceAltColor(), theme.borderColor()));
 
-        TextView fieldsTitle = ui.titleText("Felder");
+        TextView fieldsTitle = ui.titleText(ui.t("Felder"));
         fieldsHeader.addView(fieldsTitle);
 
         TextView fieldsCount = new TextView(activity);
         fieldsCount.setTextSize(ui.sp(12));
-        fieldsCount.setTextColor(theme.accentColor());
+        fieldsCount.setTextColor(theme.accentTextColor());
         fieldsCount.setGravity(Gravity.CENTER);
         fieldsCount.setPadding(ui.spaceS(), ui.focusedStrokeWidth(), ui.spaceS(), ui.focusedStrokeWidth());
         fieldsCount.setBackground(ui.makeRoundedCard(theme.accentSoftColor(), theme.accentSoftColor()));
@@ -202,7 +324,7 @@ public final class TrackerFlowUi {
         fieldsHeader.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1));
 
         Button addField = ui.primaryButton("Feld hinzufügen");
-        fieldsHeader.addView(addField, new LinearLayout.LayoutParams(-2, ui.buttonHeight()));
+        fieldsHeader.addView(addField, new LinearLayout.LayoutParams(-2, -2));
         LinearLayout.LayoutParams fieldsHeaderLp = new LinearLayout.LayoutParams(-1, -2);
         fieldsHeaderLp.topMargin = ui.spaceM();
         fieldsHeaderLp.bottomMargin = ui.spaceM();
@@ -226,6 +348,7 @@ public final class TrackerFlowUi {
                 } else {
                     TrackerJsonRepository.updateTracker(db, trackerIdRef[0], json);
                 }
+                screenId = trackerIdRef[0];
                 List<FieldDefinition> savedFields = db.readTracker(trackerIdRef[0]).fields;
                 int savedIndex = 0;
                 for (FieldEditorViews fieldViews : form.fields) {
@@ -233,13 +356,22 @@ public final class TrackerFlowUi {
                         fieldViews.fieldId = savedFields.get(savedIndex++).id;
                     }
                 }
+                editorDirty = false;
             } catch (Exception e) {
-                Toast.makeText(activity, e.getMessage(), Toast.LENGTH_LONG).show();
+                throw new IllegalStateException(e.getMessage(), e);
             }
         };
+        activeEditorFlush = persist;
         Runnable scheduleSave = () -> {
+            if (activeEditorFlush != persist) return;
             updateFieldsHeader.run();
-            persist.run();
+            editorDirty = true;
+            if (pendingEditorSave != null) handler.removeCallbacks(pendingEditorSave);
+            pendingEditorSave = () -> {
+                pendingEditorSave = null;
+                flushEditor();
+            };
+            handler.postDelayed(pendingEditorSave, 700);
         };
 
         for (FieldDefinition field : tracker.fields) {
@@ -254,11 +386,9 @@ public final class TrackerFlowUi {
         });
 
         Runnable editorBack = () -> {
-            try {
-                trackerEditorToJson(form);
+            if (flushEditor()) {
+                closeScreen();
                 backToTrackers.run();
-            } catch (Exception e) {
-                Toast.makeText(activity, e.getMessage(), Toast.LENGTH_LONG).show();
             }
         };
         setBackAction.accept(editorBack);
@@ -268,9 +398,11 @@ public final class TrackerFlowUi {
     }
 
     private void showFields(Session session, Tracker tracker) {
+        screen = "session";
+        screenId = session.id;
         base();
         Map<String, View> inputs = new HashMap<>();
-        root.addView(ui.appBar(tracker.name == null || tracker.name.trim().isEmpty() ? "Session" : tracker.name,
+        root.addView(ui.appBar(tracker.name == null || tracker.name.trim().isEmpty() ? ui.t("Session") : tracker.name,
                 true, v -> showSessionMenu(session)));
         ScrollView scrollView = new ScrollView(activity);
         LinearLayout box = new LinearLayout(activity);
@@ -280,37 +412,49 @@ public final class TrackerFlowUi {
 
         Map<String, Object> values = initialValues(session, tracker.fields);
         Map<Long, FieldDefinition> dirtyFields = new LinkedHashMap<>();
-        final Runnable[] pendingSave = new Runnable[1];
-        Runnable flushSave = () -> {
-            if (pendingSave[0] != null) {
-                handler.removeCallbacks(pendingSave[0]);
-                pendingSave[0] = null;
+        activeSessionFlush = () -> {
+            if (pendingSessionSave != null) {
+                handler.removeCallbacks(pendingSessionSave);
+                pendingSessionSave = null;
             }
-            saveSessionFields(session, tracker.fields, inputs);
+            Map<Long, FieldRecord> stored = db.records(session.id);
+            List<FieldDefinition> fieldsToSave = new ArrayList<>();
+            for (FieldDefinition field : tracker.fields) {
+                if (!stored.containsKey(field.id) || dirtyFields.containsKey(field.id) || timers.containsKey(field.key)) {
+                    fieldsToSave.add(field);
+                }
+            }
+            if (!fieldsToSave.isEmpty()) saveSessionFields(session, fieldsToSave, inputs);
+            dirtyFields.clear();
         };
         Runnable saveDirtyFields = () -> {
-            saveSessionFields(session, new ArrayList<>(dirtyFields.values()), inputs);
-            dirtyFields.clear();
+            try {
+                saveSessionFields(session, new ArrayList<>(dirtyFields.values()), inputs);
+                dirtyFields.clear();
+            } catch (Exception e) {
+                Toast.makeText(activity, ui.t("Speichern fehlgeschlagen: ") + ui.t(e.getMessage()), Toast.LENGTH_LONG).show();
+            }
         };
         for (FieldDefinition field : tracker.fields) {
             Runnable scheduleSave = () -> {
                 dirtyFields.put(field.id, field);
-                if (pendingSave[0] != null) {
-                    handler.removeCallbacks(pendingSave[0]);
+                if (pendingSessionSave != null) {
+                    handler.removeCallbacks(pendingSessionSave);
                 }
-                pendingSave[0] = () -> {
-                    pendingSave[0] = null;
+                pendingSessionSave = () -> {
+                    pendingSessionSave = null;
                     saveDirtyFields.run();
                 };
-                handler.postDelayed(pendingSave[0], 700);
+                handler.postDelayed(pendingSessionSave, 700);
             };
             fieldInputUi.fieldControl(box, field, values, inputs, theme.sessionFieldsCollapsed(), scheduleSave);
         }
 
         Runnable back = () -> {
-            flushSave.run();
-            clearTimers();
-            backToSessions.run();
+            if (flushSession()) {
+                closeScreen();
+                backToSessions.run();
+            }
         };
         setBackAction.accept(back);
         root.addView(scrollView, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -319,6 +463,11 @@ public final class TrackerFlowUi {
 
     private Map<String, Object> initialValues(Session session, List<FieldDefinition> fieldDefinitions) {
         Map<Long, FieldRecord> records = db.records(session.id);
+        List<FieldDefinition> missingPrefills = new ArrayList<>();
+        for (FieldDefinition field : fieldDefinitions) {
+            if (field.prefillFromPrevious && !records.containsKey(field.id)) missingPrefills.add(field);
+        }
+        Map<Long, Object> previous = db.previousValues(session.trackerId, missingPrefills);
         Map<String, Object> values = new LinkedHashMap<>();
         for (FieldDefinition field : fieldDefinitions) {
             if (records.containsKey(field.id)) {
@@ -328,30 +477,18 @@ public final class TrackerFlowUi {
 
             Object value = TrackingDatabase.NO_PREVIOUS;
             if (field.prefillFromPrevious) {
-                value = db.previousValue(session.trackerId, field.id, field.key);
+                value = previous.containsKey(field.id) ? previous.get(field.id) : TrackingDatabase.NO_PREVIOUS;
             }
             if (!field.prefillFromPrevious || value == TrackingDatabase.NO_PREVIOUS) {
-                value = parse(field.defaultValue, field.type);
+                try {
+                    value = FormatUtil.parseValue(field.defaultValue, field.type);
+                } catch (IllegalArgumentException e) {
+                    value = field.defaultValue;
+                }
             }
             values.put(field.key, value);
         }
         return values;
-    }
-
-    private Object parse(String value, String type) {
-        if (value == null || value.isEmpty()) {
-            return null;
-        }
-        try {
-            if ("int".equals(type) || "duration".equals(type)) {
-                return Long.parseLong(value);
-            }
-            if ("float".equals(type)) {
-                return Double.parseDouble(value);
-            }
-        } catch (Exception ignored) {
-        }
-        return value;
     }
 
     private Map<String, Object> readInputs(List<FieldDefinition> fieldDefinitions, Map<String, View> inputs) {
@@ -362,7 +499,13 @@ public final class TrackerFlowUi {
                 values.put(field.key, (Long) view.getTag());
             } else if (view instanceof EditText) {
                 String value = ((EditText) view).getText().toString();
-                values.put(field.key, parse(value, field.type));
+                try {
+                    values.put(field.key, FormatUtil.parseValue(value, field.type));
+                    ui.setInputError((EditText) view, null);
+                } catch (IllegalArgumentException e) {
+                    ui.setInputError((EditText) view, "Ungültige Zahl");
+                    throw new IllegalArgumentException(ui.t("Ungültige Zahl") + ": " + field.label, e);
+                }
             }
         }
         return values;
@@ -377,9 +520,9 @@ public final class TrackerFlowUi {
 
     private TrackerEditorForm buildTrackerEditorForm(Tracker tracker) {
         TrackerEditorForm form = new TrackerEditorForm();
-        form.nameInput = ui.textInput("Tracker-Name", tracker.name == null ? "" : tracker.name,
+        form.nameInput = ui.textInput(ui.t("Tracker-Name"), tracker.name == null ? "" : tracker.name,
                 InputType.TYPE_CLASS_TEXT);
-        form.descriptionInput = ui.textInput("Beschreibung", tracker.description == null ? "" : tracker.description,
+        form.descriptionInput = ui.textInput(ui.t("Beschreibung"), tracker.description == null ? "" : tracker.description,
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         form.descriptionInput.setMinLines(2);
         form.descriptionInput.setGravity(Gravity.TOP);
@@ -395,20 +538,24 @@ public final class TrackerFlowUi {
         FieldEditorViews views = new FieldEditorViews();
         views.fieldId = field == null ? 0 : field.id;
 
-        View reorder = reorderHandle();
-        TextView menu = ui.listIcon("⋮");
+        View reorder = ui.listIcon("⠿", ui.t("Verschieben"));
+        TextView menu = ui.listIcon("⋮", ui.t("Aktionen"));
         ImageView expand = ui.expandIcon();
+        views.reorder = reorder;
+        views.menu = menu;
+        views.expand = expand;
 
-        views.labelInput = ui.textInput("Feldname", field == null ? "" : field.label, InputType.TYPE_CLASS_TEXT);
-        views.defaultValueInput = ui.textInput("Standardwert", field == null ? "" : String.valueOf(field.defaultValue == null ? "" : field.defaultValue), InputType.TYPE_CLASS_TEXT);
-        views.incrementInput = ui.textInput("Schrittweite", field == null ? "1" : String.valueOf(field.increment), InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        views.decimalsInput = ui.textInput("Nachkommastellen", field == null ? "1" : String.valueOf(field.decimals), InputType.TYPE_CLASS_NUMBER);
+        views.labelInput = ui.textInput(ui.t("Feldname"), field == null ? "" : field.label, InputType.TYPE_CLASS_TEXT);
+        views.defaultValueInput = ui.textInput(ui.t("Standardwert"), field == null ? "" : String.valueOf(field.defaultValue == null ? "" : field.defaultValue), InputType.TYPE_CLASS_TEXT);
+        views.incrementInput = ui.textInput(ui.t("Schrittweite"), field == null ? "1" : String.valueOf(field.increment), InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        ui.allowDecimalSeparators(views.incrementInput);
+        views.decimalsInput = ui.textInput(ui.t("Nachkommastellen"), field == null ? "1" : String.valueOf(field.decimals), InputType.TYPE_CLASS_NUMBER);
 
         TextInputLayout typeLayout = new TextInputLayout(activity);
         typeLayout.setHint(ui.t("Typ"));
         typeLayout.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
         typeLayout.setBoxBackgroundColor(theme.surfaceColor());
-        typeLayout.setBoxStrokeColor(theme.accentColor());
+        typeLayout.setBoxStrokeColor(theme.accentTextColor());
         typeLayout.setBoxStrokeColorStateList(ui.inputBorderStateList());
         typeLayout.setBoxStrokeWidth(ui.strokeWidth());
         typeLayout.setBoxStrokeWidthFocused(ui.focusedStrokeWidth());
@@ -441,7 +588,7 @@ public final class TrackerFlowUi {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
                 TextView view = (TextView) super.getView(position, convertView, parent);
-                view.setTextSize(ui.sp(16));
+                view.setTextSize(ui.sp(ui.textInputSp()));
                 return view;
             }
 
@@ -456,12 +603,13 @@ public final class TrackerFlowUi {
         typeInput.setText(typeLabels[typeIndex(field == null ? null : field.type)], false);
         typeInput.setInputType(0);
         typeInput.setTextColor(theme.primaryTextColor());
-        typeInput.setTextSize(ui.sp(16));
+        typeInput.setTextSize(ui.sp(ui.textInputSp()));
         typeInput.setHintTextColor(ui.inputHintStateList());
         typeInput.setBackgroundTintList(ui.inputBorderStateList());
         tintCursor(typeInput);
         typeInput.setPadding(ui.spaceM(), 0, ui.spaceM(), 0);
-        typeLayout.addView(typeInput, new LinearLayout.LayoutParams(-1, ui.rowHeight()));
+        typeInput.setMinHeight(ui.rowHeight());
+        typeLayout.addView(typeInput, new LinearLayout.LayoutParams(-1, -2));
         views.typeInput = typeInput;
 
         MaterialCheckBox required = new MaterialCheckBox(activity);
@@ -509,7 +657,6 @@ public final class TrackerFlowUi {
         summarySlot.addView(views.summaryInput, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL));
         LinearLayout summaryRow = ui.listRow(reorder, summarySlot, menu, expand);
         row.addView(summaryRow);
-        expandReorderTouchArea(row, summaryRow, reorder);
         row.addView(editor);
 
         Runnable fieldChanged = () -> {
@@ -530,9 +677,13 @@ public final class TrackerFlowUi {
         });
 
         Runnable duplicateAction = () -> {
-            FieldEditorViews added = addFieldEditor(scrollView, container, fieldEditors, fieldFromViews(views), scheduleSave);
-            scrollIntoView(scrollView, added.row);
-            scheduleSave.run();
+            try {
+                FieldEditorViews added = addFieldEditor(scrollView, container, fieldEditors, fieldFromViews(views), scheduleSave);
+                scrollIntoView(scrollView, added.row);
+                scheduleSave.run();
+            } catch (IllegalArgumentException e) {
+                Toast.makeText(activity, ui.t("Ungültige Zahl"), Toast.LENGTH_LONG).show();
+            }
         };
         Runnable removeNow = () -> {
             container.removeView(row);
@@ -545,10 +696,8 @@ public final class TrackerFlowUi {
         View.OnClickListener toggle = v -> toggleFieldEditor(views, expand);
         expand.setOnClickListener(toggle);
         summaryRow.setOnClickListener(toggle);
-        summarySlot.setOnClickListener(toggle);
+        summaryText.setMinimumHeight(ui.buttonHeight());
         summaryText.setOnClickListener(toggle);
-        views.summaryTitle.setOnClickListener(toggle);
-        views.summaryMeta.setOnClickListener(toggle);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
         rowLp.bottomMargin = ui.spaceM();
         container.addView(row, rowLp);
@@ -557,7 +706,7 @@ public final class TrackerFlowUi {
         fieldEditors.add(views);
         attachFieldReorder(reorder, container, fieldEditors, views, scheduleSave);
         BiConsumer<Runnable, Runnable> deleteGesture = (restore, animateDelete) -> confirmDeleteField(views, restore, animateDelete, removeNow);
-        DeleteGestureHelper.attachToTree(activity, theme, ui, summaryRow, row, deleteGesture, null, reorder, menu, expand, views.summaryInput);
+        DeleteGestureHelper.attachToTree(activity, theme, ui, summaryRow, row, deleteGesture, reorder, menu, expand, views.summaryInput);
         setFieldExpanded(views, expand, field == null);
         return views;
     }
@@ -566,11 +715,16 @@ public final class TrackerFlowUi {
         String label = views.labelInput.getText().toString().trim();
         DeleteGestureHelper.runDelete(activity, ui, "Feld löschen",
                 (label.isEmpty() ? ui.t("Dieses Feld") : label) + ui.t(" wirklich löschen?"),
-                restore, animateDelete, removeNow);
+                restore, () -> {
+                    pendingEditorRemovals.add(removeNow);
+                    animateDelete.run();
+                }, () -> {
+                    if (pendingEditorRemovals.remove(removeNow)) removeNow.run();
+                });
     }
 
     private void showFieldMenu(Runnable duplicateAction, Runnable removeAction) {
-        ui.showActionMenu("Feld", ui.action("Kopieren", duplicateAction), ui.action("Löschen", removeAction));
+        ui.showActionMenu("Feld", ui.action("Kopieren", duplicateAction), ui.deleteAction("Löschen", removeAction));
     }
 
     private void toggleFieldEditor(FieldEditorViews views, ImageView expand) {
@@ -581,6 +735,8 @@ public final class TrackerFlowUi {
         views.summaryText.setVisibility(expanded ? View.GONE : View.VISIBLE);
         views.summaryInput.setVisibility(expanded ? View.VISIBLE : View.GONE);
         ui.animateCollapse(views.editor, !expanded);
+        ui.describeExpansion(expand, views.summaryTitle.getText().toString(), expanded);
+        ui.describeExpansion(views.summaryText, views.summaryTitle.getText().toString(), expanded);
         expand.animate().rotation(expanded ? 180f : 0f).setDuration(150).start();
     }
 
@@ -589,7 +745,11 @@ public final class TrackerFlowUi {
         if (label.isEmpty()) {
             label = ui.t("Neues Feld");
         }
-        views.summaryTitle.setText(ui.t(label));
+        views.summaryTitle.setText(label);
+        views.menu.setContentDescription(ui.t("Aktionen") + ": " + label);
+        views.reorder.setContentDescription(ui.t("Verschieben") + ": " + label);
+        ui.describeExpansion(views.expand, label, views.editor.getVisibility() == View.VISIBLE);
+        ui.describeExpansion(views.summaryText, label, views.editor.getVisibility() == View.VISIBLE);
         String type = selectedType(views.typeInput);
         String typeLabel = "string".equals(type) ? "Text" : "int".equals(type) ? "Ganzzahl" : "float".equals(type) ? "Dezimalzahl" : "Timer";
         views.summaryMeta.setText(ui.t(typeLabel));
@@ -599,18 +759,12 @@ public final class TrackerFlowUi {
         FieldDefinition field = new FieldDefinition();
         field.label = views.labelInput.getText().toString();
         field.defaultValue = views.defaultValueInput.getText().toString();
-        field.increment = FormatUtil.parseDouble(views.incrementInput.getText().toString(), 1);
-        field.decimals = parseIntSafe(views.decimalsInput.getText().toString(), 1);
+        field.increment = editorIncrement(views);
+        field.decimals = editorDecimals(views.decimalsInput);
         field.type = selectedType(views.typeInput);
         field.required = views.requiredCheck.isChecked();
         field.prefillFromPrevious = views.prefillCheck.isChecked();
         return field;
-    }
-
-    private View reorderHandle() {
-        TextView handle = ui.listIcon("⠿");
-        handle.setContentDescription(ui.t("Verschieben"));
-        return handle;
     }
 
     private void scrollIntoView(ScrollView scrollView, View target) {
@@ -622,19 +776,6 @@ public final class TrackerFlowUi {
             target.getDrawingRect(rect);
             scrollView.offsetDescendantRectToMyCoords(target, rect);
             scrollView.smoothScrollTo(0, Math.max(0, rect.top - ui.spaceM()));
-        });
-    }
-
-    private void expandReorderTouchArea(View parent, View row, View handle) {
-        parent.post(() -> {
-            Rect rect = new Rect();
-            handle.getHitRect(rect);
-            rect.offset(row.getLeft(), row.getTop());
-            rect.left = 0;
-            rect.top = row.getTop();
-            rect.bottom = parent.getHeight();
-            rect.right = Math.max(rect.right, ui.rowHeight());
-            parent.setTouchDelegate(new TouchDelegate(rect, handle));
         });
     }
 
@@ -660,17 +801,17 @@ public final class TrackerFlowUi {
     private void styleCheckBox(MaterialCheckBox checkBox) {
         checkBox.setUseMaterialThemeColors(false);
         checkBox.setTextColor(theme.primaryTextColor());
-        checkBox.setTextSize(ui.sp(14));
+        checkBox.setTextSize(ui.sp(ui.textBodySp()));
         checkBox.setButtonTintList(checkBoxStateList());
         checkBox.setMinHeight(ui.checkRowHeight());
         checkBox.setMinimumHeight(ui.checkRowHeight());
         checkBox.setPadding(0, 0, 0, 0);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, ui.checkRowHeight());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         checkBox.setLayoutParams(lp);
     }
 
     private ColorStateList checkBoxStateList() {
-        int accent = theme.accentColor();
+        int accent = theme.accentTextColor();
         int normal = theme.darkMode() ? theme.secondaryTextColor() : theme.borderColor();
         return new ColorStateList(
                 new int[][]{
@@ -686,7 +827,7 @@ public final class TrackerFlowUi {
     private void tintCursor(EditText input) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             GradientDrawable cursor = new GradientDrawable();
-            cursor.setColor(theme.accentColor());
+            cursor.setColor(theme.accentTextColor());
             cursor.setSize(ui.focusedStrokeWidth(), ui.rowHeight() / 2);
             input.setTextCursorDrawable(cursor);
         }
@@ -699,7 +840,7 @@ public final class TrackerFlowUi {
         tintCursor(input);
         boolean multiline = input.getMinLines() > 1;
         input.setPadding(ui.spaceM(), multiline ? ui.spaceM() : 0, ui.spaceM(), multiline ? ui.spaceM() : 0);
-        TextInputLayout layout = ui.outlinedInput(label, input);
+        TextInputLayout layout = ui.outlinedInput(ui.t(label), input);
         layout.setLayoutParams(lp);
         return layout;
     }
@@ -731,8 +872,8 @@ public final class TrackerFlowUi {
 
             String defaultValue = fieldViews.defaultValueInput.getText().toString().trim();
             field.put("defaultValue", defaultValue.isEmpty() ? JSONObject.NULL : defaultValue);
-            field.put("increment", FormatUtil.parseDouble(fieldViews.incrementInput.getText().toString(), 1));
-            field.put("decimals", parseIntSafe(fieldViews.decimalsInput.getText().toString(), 1));
+            field.put("increment", editorIncrement(fieldViews));
+            field.put("decimals", editorDecimals(fieldViews.decimalsInput));
             field.put("required", fieldViews.requiredCheck.isChecked());
             field.put("prefillFromPrevious", fieldViews.prefillCheck.isChecked());
             fields.put(field);
@@ -740,6 +881,32 @@ public final class TrackerFlowUi {
 
         root.put("fields", fields);
         return root.toString(2);
+    }
+
+    private double editorIncrement(FieldEditorViews views) {
+        try {
+            double value = FormatUtil.parseDouble(views.incrementInput.getText().toString());
+            if (value <= 0 || ("int".equals(selectedType(views.typeInput)) && value != Math.rint(value))) {
+                throw new NumberFormatException();
+            }
+            ui.setInputError(views.incrementInput, null);
+            return value;
+        } catch (IllegalArgumentException e) {
+            ui.setInputError(views.incrementInput, "Ungültige Zahl");
+            throw new IllegalArgumentException(ui.t("Ungültige Zahl"), e);
+        }
+    }
+
+    private int editorDecimals(EditText input) {
+        try {
+            int value = Integer.parseInt(input.getText().toString().trim());
+            if (value < 0 || value > 10) throw new NumberFormatException();
+            ui.setInputError(input, null);
+            return value;
+        } catch (IllegalArgumentException e) {
+            ui.setInputError(input, "Ungültige Zahl");
+            throw new IllegalArgumentException(ui.t("Ungültige Zahl"), e);
+        }
     }
 
     private String uniqueFieldKey(String label, List<String> usedKeys) {
@@ -757,14 +924,6 @@ public final class TrackerFlowUi {
         }
         usedKeys.add(candidate);
         return candidate;
-    }
-
-    private int parseIntSafe(String value, int fallback) {
-        try {
-            return Integer.parseInt(value.trim());
-        } catch (Exception e) {
-            return fallback;
-        }
     }
 
     private int typeIndex(String type) {
@@ -821,15 +980,16 @@ public final class TrackerFlowUi {
         if (trackerId != -1) {
             ui.showActionMenu("Tracker",
                     ui.action("Tracker duplizieren", () -> duplicateTracker(trackerId)),
-                    ui.action("Tracker löschen", () -> deleteTracker(trackerId)));
+                    ui.deleteAction("Tracker löschen", () -> deleteTracker(trackerId)));
         }
     }
 
     private void showSessionMenu(Session session) {
-        ui.showActionMenu("Session", ui.action("Session löschen", () -> deleteSession(session.id)));
+        ui.showActionMenu("Session", ui.deleteAction("Session löschen", () -> deleteSession(session.id)));
     }
 
     private void duplicateTracker(long trackerId) {
+        if (!flushChanges()) return;
         try {
             if (TrackerJsonRepository.duplicateTracker(db, trackerId, ui.t("Unbenannter Tracker"), ui.t("Kopie")) == -1) {
                 Toast.makeText(activity, ui.t("Tracker nicht gefunden"), Toast.LENGTH_SHORT).show();
@@ -843,13 +1003,13 @@ public final class TrackerFlowUi {
 
     private void deleteTracker(long trackerId) {
         db.deleteTracker(trackerId);
-        clearTimers();
+        closeScreen();
         backToTrackers.run();
     }
 
     private void deleteSession(long sessionId) {
         db.deleteSession(sessionId);
-        clearTimers();
+        closeScreen();
         backToSessions.run();
     }
 
@@ -857,6 +1017,7 @@ public final class TrackerFlowUi {
         root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(theme.backgroundColor());
+        ui.applyWindowInsets(root);
         activity.setContentView(root);
     }
 
@@ -880,6 +1041,9 @@ public final class TrackerFlowUi {
         TextView summaryMeta;
         View summaryText;
         View summaryInput;
+        View reorder;
+        TextView menu;
+        ImageView expand;
         LinearLayout editor;
         MaterialCheckBox requiredCheck;
         MaterialCheckBox prefillCheck;

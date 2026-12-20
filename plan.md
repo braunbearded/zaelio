@@ -1,4 +1,10 @@
-# Prompt: Mobile Tracking-App umsetzen
+# Archivierter Entwurf – keine aktuellen Anforderungen
+
+Dieser historische, teilweise doppelte Prompt wird nicht mehr gepflegt. Seine Item-/ItemRecord-Struktur, abgeschlossenen/read-only Sessions und Aussagen über fehlenden Import/Export oder Duplikation beschreiben **nicht** die heutige App und sind kein Implementierungsauftrag.
+
+Maßgeblich sind [README.md](README.md) für das aktuelle Verhalten, [AGENTS.md](AGENTS.md) für Wartung und [todo.md](todo.md) für offene Verbesserungen. Der ursprüngliche Text bleibt nur zur Nachvollziehbarkeit erhalten.
+
+## Ursprünglicher Prompt: Mobile Tracking-App umsetzen
 
 Setze eine generische mobile-first Tracking-App mit folgendem Technologie-Stack um:
 

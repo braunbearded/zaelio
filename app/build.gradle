@@ -15,9 +15,21 @@ android {
         unitTests.includeAndroidResources = true
     }
 
+    compileOptions {
+        coreLibraryDesugaringEnabled true
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
+    }
+
+    bundle {
+        language {
+            enableSplit = false
+        }
     }
 
     defaultConfig {
@@ -86,6 +98,7 @@ afterEvaluate {
 }
 
 dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
     implementation 'com.google.android.material:material:1.14.0'
 
     testImplementation 'junit:junit:4.13.2'

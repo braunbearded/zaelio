@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent_text_blue_light">#1d4ed8</color>
+    <color name="accent_text_teal_light">#0f766e</color>
+    <color name="accent_text_green_light">#166534</color>
+    <color name="accent_text_orange_light">#9a3412</color>
+    <color name="accent_text_red_light">#b91c1c</color>
+    <color name="accent_text_violet_light">#6d28d9</color>
+    <color name="accent_text_pink_light">#be185d</color>
+    <color name="accent_text_indigo_light">#4338ca</color>
+    <color name="accent_text_blue_dark">#93c5fd</color>
+    <color name="accent_text_teal_dark">#5eead4</color>
+    <color name="accent_text_green_dark">#86efac</color>
+    <color name="accent_text_orange_dark">#fdba74</color>
+    <color name="accent_text_red_dark">#fca5a5</color>
+    <color name="accent_text_violet_dark">#c4b5fd</color>
+    <color name="accent_text_pink_dark">#f9a8d4</color>
+    <color name="accent_text_indigo_dark">#a5b4fc</color>
+</resources>

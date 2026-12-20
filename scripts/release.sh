@@ -3,8 +3,18 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+if [[ $(git branch --show-current) != main || -n $(git status --porcelain) ]]; then
+    echo "Start release preparation from a clean main (including staged and untracked files)" >&2
+    exit 1
+fi
+git fetch origin main --tags
+if [[ $(git rev-parse HEAD) != $(git rev-parse refs/remotes/origin/main) ]]; then
+    echo "Local main must match freshly fetched origin/main; update it before preparing a release" >&2
+    exit 1
+fi
+
 current_name=$(grep -m1 "versionName" app/build.gradle | sed -E "s/.*'([^']+)'.*/\1/")
-current_code=$(grep -m1 "versionCode" app/build.gradle | sed -E 's/.*= *([0-9]+).*/\1/')
+current_code=$(python3 -c "from pathlib import Path; from scripts.release_ci import version_floor; print(version_floor(Path.cwd(), 'origin/main'))")
 next_name=$(python3 - "$current_name" <<'PY'
 import sys
 parts = sys.argv[1].split('.')
@@ -34,6 +44,7 @@ if ! [[ $version_name =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $version_code =~ ^[0-9]+$ ]
     echo "Use a version like 1.2.3 and an integer versionCode" >&2
     exit 1
 fi
+version_code=$(python3 -c 'import sys; print(int(sys.argv[1]))' "$version_code")
 
 if git rev-parse --verify "refs/tags/v$version_name" >/dev/null 2>&1; then
     echo "Tag v$version_name already exists" >&2
@@ -51,29 +62,30 @@ if (( ${#entries[@]} == 0 )); then
 fi
 
 branch="v$version_name"
-if [[ $(git branch --show-current) != "$branch" ]]; then
-    git switch -c "$branch"
-fi
 
-python3 - "$version_name" "$version_code" "${entries[@]}" <<'PY'
+python3 - "$version_name" "$version_code" "$current_code" "${entries[@]}" <<'PY'
 from pathlib import Path
-import re, sys
-version, code, *entries = sys.argv[1:]
+import re, subprocess, sys
+version, code, previous_code, *entries = sys.argv[1:]
 text = '\n'.join(entries) + '\n'
 if len(text) > 500:
     raise SystemExit('Fastlane changelog must stay under 500 characters')
-if int(code) <= 0:
-    raise SystemExit('versionCode must be positive')
+if not int(previous_code) < int(code) <= 2147483647:
+    raise SystemExit(f'versionCode must be greater than {previous_code} and fit a positive Android int')
 code = str(int(code))
 
+# Validate inputs/read required files before creating a branch or changing version files.
+config = Path('app/build.gradle').read_text()
+changelog = Path('CHANGELOG.md').read_text()
+subprocess.run(['git', 'switch', '-c', f'v{version}'], check=True)
 p = Path('app/build.gradle')
-s = p.read_text()
+s = config
 s = re.sub(r"versionCode = \d+", f"versionCode = {code}", s, count=1)
 s = re.sub(r"versionName = '[^']+'", f"versionName = '{version}'", s, count=1)
 p.write_text(s)
 
 p = Path('CHANGELOG.md')
-s = p.read_text()
+s = changelog
 summary = ''.join(f"- {entry}\n" for entry in entries)
 unreleased = re.search(r'(?ms)^## Unreleased\n(.*?)(?=^## |\Z)', s)
 if unreleased:
@@ -89,7 +101,7 @@ fastlane.parent.mkdir(parents=True, exist_ok=True)
 fastlane.write_text(text)
 PY
 
-python3 scripts/release_ci.py "$branch"
+python3 scripts/release_ci.py "$branch" --base-ref origin/main
 
 if yesno "Run unit tests" "y"; then
     python3 -m unittest discover -s scripts -p 'test_*.py'
@@ -101,7 +113,7 @@ if yesno "Build debug APK" "y"; then
 fi
 
 if yesno "Commit release preparation for v$version_name" "y"; then
-    git add app/build.gradle CHANGELOG.md fastlane/metadata/android/en-US/changelogs
+    git add app/build.gradle CHANGELOG.md "fastlane/metadata/android/en-US/changelogs/$version_code.txt"
     git commit -m "Prepare release $version_name"
 fi
 

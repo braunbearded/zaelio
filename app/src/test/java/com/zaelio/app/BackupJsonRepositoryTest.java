@@ -186,7 +186,7 @@ public class BackupJsonRepositoryTest {
         JSONObject valid = backup.getJSONArray("sessions").getJSONObject(0);
         valid.getJSONArray("records").put(new JSONObject().put("fieldId", -123)
                 .put("values", new JSONObject().put("unknown", 99)));
-        backup.getJSONArray("sessions").put(new JSONObject(valid.toString()).put("trackerId", -123));
+        backup.getJSONArray("sessions").put(new JSONObject(valid.toString()).put("id", session.id + 1000).put("trackerId", -123));
         JSONObject edited = new JSONObject(JsonUtil.trackerToJson(tracker));
         edited.getJSONArray("fields").getJSONObject(0).put("order", 10);
         TrackerJsonRepository.updateTracker(db, tracker.id, edited.toString());
@@ -202,6 +202,136 @@ public class BackupJsonRepositoryTest {
         assertEquals(before.id, db.records(session.id).get(field.id).id);
         assertEquals(before.createdAt, db.records(session.id).get(field.id).createdAt);
         assertEquals(before.updatedAt, db.records(session.id).get(field.id).updatedAt);
+    }
+
+    @Test
+    public void crossTrackerFieldsRollBackBothImportModes() throws Exception {
+        Tracker tracker = db.trackers().get(0);
+        long otherId = TrackerJsonRepository.duplicateTracker(db, tracker.id, "Unnamed", "Copy");
+        FieldDefinition foreign = db.readTracker(otherId).fields.get(0);
+        Session session = db.session(db.createSession(tracker.id));
+        FieldDefinition own = tracker.fields.get(0);
+        db.saveRecords(session, Collections.singletonMap(own.id, Collections.singletonMap(own.key, 10)));
+        String before = BackupJsonRepository.exportAll(db);
+        JSONObject invalid = new JSONObject(before);
+        invalid.getJSONArray("sessions").getJSONObject(0).getJSONArray("records").getJSONObject(0)
+                .put("fieldId", foreign.id);
+
+        assertThrows(JSONException.class, () -> BackupJsonRepository.importAll(db, invalid.toString()));
+        assertEquals(before, BackupJsonRepository.exportAll(db));
+        assertThrows(JSONException.class, () -> BackupJsonRepository.importSessions(db, invalid.toString()));
+        assertEquals(before, BackupJsonRepository.exportAll(db));
+    }
+
+    @Test
+    public void unsupportedFormatsAndDuplicateSourceIdsLeaveDatabaseUnchanged() throws Exception {
+        Tracker tracker = db.trackers().get(0);
+        db.createSession(tracker.id);
+        String before = BackupJsonRepository.exportAll(db);
+        JSONObject invalid = new JSONObject(before).put("type", "foreign-backup");
+        assertThrows(JSONException.class, () -> BackupJsonRepository.importAll(db, invalid.toString()));
+        invalid.put("type", "zaelio-backup").put("version", 999);
+        assertThrows(JSONException.class, () -> BackupJsonRepository.importAll(db, invalid.toString()));
+        invalid.put("version", 1.5);
+        assertThrows(JSONException.class, () -> BackupJsonRepository.importAll(db, invalid.toString()));
+        for (String table : new String[]{"trackers", "sessions"}) {
+            JSONObject duplicate = new JSONObject(before);
+            JSONArray rows = duplicate.getJSONArray(table);
+            rows.put(new JSONObject(rows.getJSONObject(0).toString()));
+            assertThrows(JSONException.class, () -> BackupJsonRepository.importAll(db, duplicate.toString()));
+        }
+        JSONObject duplicateFields = new JSONObject(before);
+        JSONArray fields = duplicateFields.getJSONArray("trackers").getJSONObject(0).getJSONArray("fields");
+        fields.getJSONObject(1).put("id", fields.getJSONObject(0).getLong("id"));
+        assertThrows(JSONException.class, () -> BackupJsonRepository.importAll(db, duplicateFields.toString()));
+        assertEquals(before, BackupJsonRepository.exportAll(db));
+        assertFalse(db.getWritableDatabase().inTransaction());
+    }
+
+    @Test
+    public void invalidFieldDefinitionsAreRejectedByBackupAndEditorPersistence() throws Exception {
+        Tracker tracker = db.trackers().get(0);
+        String before = BackupJsonRepository.exportAll(db);
+        Object[][] invalidValues = {{"key", ""}, {"key", tracker.fields.get(1).key}, {"type", "unknown"},
+                {"increment", "NaN"}, {"increment", "Infinity"}, {"increment", "broken"},
+                {"increment", 0}, {"increment", 1.5}, {"defaultValue", "2.5"},
+                {"decimals", -1}, {"decimals", 100}, {"required", "yes"}};
+        for (Object[] entry : invalidValues) {
+            JSONObject backup = new JSONObject(before);
+            JSONObject edited = new JSONObject(JsonUtil.trackerToJson(tracker));
+            backup.getJSONArray("trackers").getJSONObject(0).getJSONArray("fields").getJSONObject(0)
+                    .put((String) entry[0], entry[1]);
+            edited.getJSONArray("fields").getJSONObject(0).put((String) entry[0], entry[1]);
+            assertThrows(JSONException.class, () -> BackupJsonRepository.importAll(db, backup.toString()));
+            assertThrows(JSONException.class, () -> TrackerJsonRepository.updateTracker(db, tracker.id, edited.toString()));
+            assertEquals(before, BackupJsonRepository.exportAll(db));
+        }
+    }
+
+    @Test
+    public void onlyRecognizedLegacyTrackersAreImportedAndAllCreationPathsPlaceNewRowsFirst() throws Exception {
+        Tracker tracker = db.trackers().get(0);
+        String before = BackupJsonRepository.exportAll(db);
+        assertThrows(JSONException.class, () -> BackupJsonRepository.importAll(db, "{\"unrelated\":true}"));
+        assertEquals(before, BackupJsonRepository.exportAll(db));
+        long created = TrackerJsonRepository.saveTracker(db, -1, JsonUtil.trackerToJson(tracker), true);
+        assertEquals(created, db.trackers().get(0).id);
+        long duplicated = TrackerJsonRepository.duplicateTracker(db, tracker.id, "Unnamed", "Copy");
+        assertEquals(duplicated, db.trackers().get(0).id);
+        assertEquals(1, BackupJsonRepository.importTrackers(db, JsonUtil.trackerToJson(tracker)));
+        assertTrue(db.trackers().get(0).id > duplicated);
+        Session oldSession = db.session(db.createSession(tracker.id));
+        String sessionJson = BackupJsonRepository.exportSessions(db);
+        assertEquals(1, BackupJsonRepository.importSessions(db, sessionJson));
+        assertTrue(db.sessions().get(0).id > oldSession.id);
+    }
+
+    @Test
+    public void recordKeysAndNumericValuesMustMatchTheKnownField() throws Exception {
+        Tracker tracker = db.trackers().get(0);
+        FieldDefinition field = tracker.fields.get(0);
+        Session session = db.session(db.createSession(tracker.id));
+        db.saveRecords(session, Collections.singletonMap(field.id, Collections.singletonMap(field.key, 10)));
+        String before = BackupJsonRepository.exportAll(db);
+        for (JSONObject values : new JSONObject[]{new JSONObject().put("wrong", 10),
+                new JSONObject().put(field.key, "NaN"), new JSONObject().put(field.key, new JSONObject())}) {
+            JSONObject invalid = new JSONObject(before);
+            invalid.getJSONArray("sessions").getJSONObject(0).getJSONArray("records").getJSONObject(0)
+                    .put("values", values);
+            assertThrows(JSONException.class, () -> BackupJsonRepository.importAll(db, invalid.toString()));
+            assertEquals(before, BackupJsonRepository.exportAll(db));
+        }
+    }
+
+    @Test
+    public void decimalsRoundTripThroughReopenDuplicateAndBothTrackerImportFormats() throws Exception {
+        Tracker tracker = db.trackers().get(0);
+        for (int decimals : new int[]{0, 3, 10}) {
+            JSONObject edited = new JSONObject(JsonUtil.trackerToJson(db.readTracker(tracker.id)));
+            edited.getJSONArray("fields").getJSONObject(1).put("decimals", decimals);
+            TrackerJsonRepository.updateTracker(db, tracker.id, edited.toString());
+            db.close();
+            db = new TrackingDatabase(context);
+            assertEquals(decimals, db.readTracker(tracker.id).fields.get(1).decimals);
+            long copy = TrackerJsonRepository.duplicateTracker(db, tracker.id, "Unnamed", "Copy");
+            assertEquals(decimals, db.readTracker(copy).fields.get(1).decimals);
+            String legacy = JsonUtil.trackerToJson(db.readTracker(tracker.id));
+            assertEquals(1, BackupJsonRepository.importTrackers(db, legacy));
+            assertEquals(decimals, db.trackers().get(0).fields.get(1).decimals);
+            JSONObject backup = new JSONObject(BackupJsonRepository.exportTrackers(db));
+            JSONArray onlyOriginal = new JSONArray();
+            for (int i = 0; i < backup.getJSONArray("trackers").length(); i++) {
+                JSONObject row = backup.getJSONArray("trackers").getJSONObject(i);
+                if (row.getLong("id") == tracker.id) onlyOriginal.put(row);
+            }
+            backup.put("trackers", onlyOriginal);
+            assertEquals(1, BackupJsonRepository.importTrackers(db, backup.toString()));
+            assertEquals(decimals, db.trackers().get(0).fields.get(1).decimals);
+        }
+        JSONObject old = new JSONObject(JsonUtil.trackerToJson(tracker));
+        old.getJSONArray("fields").getJSONObject(1).remove("decimals");
+        BackupJsonRepository.importTrackers(db, old.toString());
+        assertEquals(1, db.trackers().get(0).fields.get(1).decimals);
     }
 
     private void resetDb() {

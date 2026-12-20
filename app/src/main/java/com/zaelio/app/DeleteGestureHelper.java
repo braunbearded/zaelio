@@ -34,21 +34,21 @@ final class DeleteGestureHelper {
     }
 
     static void attachToTree(Activity activity, ThemeStore theme, AppUi ui, View rootView, View targetView,
-                             BiConsumer<Runnable, Runnable> deleteAction, boolean[] skipClick, View... excluded) {
+                             BiConsumer<Runnable, Runnable> deleteAction, View... excluded) {
         if (isExcluded(rootView, excluded)) {
             return;
         }
-        attach(activity, theme, ui, rootView, targetView, deleteAction, skipClick);
+        attach(activity, theme, ui, rootView, targetView, deleteAction);
         if (rootView instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) rootView;
             for (int i = 0; i < group.getChildCount(); i++) {
-                attachToTree(activity, theme, ui, group.getChildAt(i), targetView, deleteAction, skipClick, excluded);
+                attachToTree(activity, theme, ui, group.getChildAt(i), targetView, deleteAction, excluded);
             }
         }
     }
 
     static void attach(Activity activity, ThemeStore theme, AppUi ui, View touchView, View targetView,
-                       BiConsumer<Runnable, Runnable> deleteAction, boolean[] skipClick) {
+                       BiConsumer<Runnable, Runnable> deleteAction) {
         final float[] downX = new float[1];
         final float[] downY = new float[1];
         final boolean[] dragging = new boolean[1];
@@ -86,14 +86,21 @@ final class DeleteGestureHelper {
                 }
                 targetView.animate().translationX(0).setDuration(SWIPE_RESET_MS).start();
                 if (dragging[0]) {
-                    if (skipClick != null) {
-                        skipClick[0] = true;
-                    }
                     if (event.getAction() == MotionEvent.ACTION_UP && !deleteStarted[0]
                             && dx < -ui.px(DELETE_SWIPE_TRIGGER_DP) && Math.abs(dx) > Math.abs(dy) * 1.5f) {
                         deleteStarted[0] = true;
                         deleteAction.accept(markDeleteCandidate(activity, theme, ui, targetView), () -> animateDelete(ui, targetView));
                     }
+                    touchView.setPressed(false);
+                    return true;
+                }
+                if (deleteStarted[0]) {
+                    touchView.setPressed(false);
+                    return true;
+                }
+                if (event.getAction() == MotionEvent.ACTION_UP && touchView.isPressed()) {
+                    touchView.performClick();
+                    touchView.setPressed(false);
                     return true;
                 }
             }

@@ -17,6 +17,7 @@
           "order": 0,
           "defaultValue": "8",
           "increment": 1,
+          "decimals": 1,
           "required": false,
           "prefillFromPrevious": true
         },
@@ -28,6 +29,7 @@
           "order": 1,
           "defaultValue": "",
           "increment": 1,
+          "decimals": 1,
           "required": false,
           "prefillFromPrevious": false
         }
