@@ -124,6 +124,13 @@ brechen den Lauf ab. Ein noch fehlendes Asset darf ergänzt werden, niemals `--c
 Damit wird eine veröffentlichte Referenz-APK nicht durch einen späteren Build ersetzt.
 Der Auslöser ist `pull_request_target: closed` im Default-Branch-Kontext `main`,
 ausschließlich für bereits nach `main` gemergte Versions-PRs desselben Repositorys.
+Öffentliche Repositories benötigen dafür unter **Settings → Actions → Policies**
+eine aktive Event-Policy gezielt für `.github/workflows/release.yml` und
+vertrauenswürdige Release-Verantwortliche; GitHub blockiert das Event sonst standardmäßig.
+Nicht für alle Workflows freigeben. Ein blockierter `startup_failure` ohne Jobs kann
+nicht wiederholbar sein: erst die Policy korrigieren, dann bei fehlender Retry-Option
+einen neuen Versions-Fix-PR mit erhöhtem Code/Versionsnamen und grünen PR-Checks mergen.
+Keine manuellen Tags oder lockereren Signing-Regeln als Ersatz verwenden.
 Der Checkout verwendet den echten Merge-/Squash-Commit und prüft dessen Zugehörigkeit
 zu `main`, nicht den ungeprüften PR-Head. `pull_request` würde für den Environment-Schutz
 weiterhin als `refs/pull/N/merge` gelten; diese Referenzen niemals zum Signing zulassen.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document the required scoped GitHub Actions policy for `pull_request_target`, including recovery from a startup failure with no rerunnable jobs. Signing, trusted-merge and publication guards are unchanged.
+
 ## 1.0.11
 
 - Reject field type changes that conflict with any saved session value, using the same validation as backup import. Roll back the entire tracker edit, preserve record values/identity/timestamps and allow editor correction/retry with a de/en/es error. Compatible changes, including key renames, keep backups importable; no automatic value conversion or schema change.
