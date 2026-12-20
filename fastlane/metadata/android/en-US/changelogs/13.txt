@@ -1,0 +1,6 @@
+- Release retry after the GitHub Actions policy block.
+- Safer autosave and data-preserving database upgrades.
+- Validate imports and field type changes; transfer JSON in the background with 16 MiB limits.
+- Faster overviews and previous-value loading.
+- Better large-text layouts, accessibility, contrast and app/native language support.
+- Stronger PR checks and release publishing safeguards.
