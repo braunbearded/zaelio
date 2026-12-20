@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.13
+
 - Auto-scroll long tracker-field and manual overview lists while a dragged handle is held near the visible top/bottom edge. Keep the row aligned with the pointer and reuse adjacent-swap/save callbacks; stop on release, cancel, an additional pointer or screen detach.
 - Insert duplicated tracker fields directly after their current original in both the editor model and visible list, including repeated copies after reorder/deletion. Preserve fresh copy IDs and existing session records, values and timestamps.
 

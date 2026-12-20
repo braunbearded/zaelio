@@ -1,0 +1,3 @@
+- Long tracker-field and manual overview lists now scroll automatically when dragging near the top or bottom edge, even while holding still.
+- Duplicated tracker fields appear directly below the original instead of at the end.
+- Preserve existing session values and record IDs when copying or reordering fields.
