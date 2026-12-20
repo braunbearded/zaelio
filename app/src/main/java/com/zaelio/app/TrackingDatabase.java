@@ -5,7 +5,9 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.text.TextUtils;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,9 +16,13 @@ import org.json.JSONObject;
 
 final class TrackingDatabase extends SQLiteOpenHelper {
     static final Object NO_PREVIOUS = new Object();
+    private static final String TRACKER_COLUMNS = "id,name,description,createdAt,updatedAt";
+    private static final String FIELD_COLUMNS = "id,trackerId,fieldKey,label,type,sortOrder,defaultValue,incrementValue,required,prefillFromPrevious,decimals";
+    private static final String RECORD_COLUMNS = "id,sessionId,trackerId,fieldId,valuesJson,createdAt,updatedAt";
+    static final int RECORD_BATCH_SIZE = 500; // Below API-23 SQLite's 999 bind-variable limit.
 
     TrackingDatabase(Context context) {
-        super(context, "tracking.sqlite", null, 8);
+        super(context, "tracking.sqlite", null, 9);
     }
 
     @Override
@@ -27,7 +33,7 @@ final class TrackingDatabase extends SQLiteOpenHelper {
     @Override
     public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE trackers(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,description TEXT,createdAt INTEGER NOT NULL,updatedAt INTEGER NOT NULL,overviewOrder INTEGER NOT NULL DEFAULT 0)");
-        db.execSQL("CREATE TABLE fields(id INTEGER PRIMARY KEY AUTOINCREMENT,trackerId INTEGER NOT NULL,fieldKey TEXT NOT NULL,label TEXT NOT NULL,type TEXT NOT NULL,sortOrder INTEGER NOT NULL,defaultValue TEXT,incrementValue REAL,required INTEGER NOT NULL,prefillFromPrevious INTEGER NOT NULL,FOREIGN KEY(trackerId) REFERENCES trackers(id) ON DELETE CASCADE)");
+        db.execSQL("CREATE TABLE fields(id INTEGER PRIMARY KEY AUTOINCREMENT,trackerId INTEGER NOT NULL,fieldKey TEXT NOT NULL,label TEXT NOT NULL,type TEXT NOT NULL,sortOrder INTEGER NOT NULL,defaultValue TEXT,incrementValue REAL,decimals INTEGER NOT NULL DEFAULT 1 CHECK(decimals BETWEEN 0 AND 10),required INTEGER NOT NULL,prefillFromPrevious INTEGER NOT NULL,FOREIGN KEY(trackerId) REFERENCES trackers(id) ON DELETE CASCADE)");
         db.execSQL("CREATE TABLE sessions(id INTEGER PRIMARY KEY AUTOINCREMENT,trackerId INTEGER NOT NULL,createdAt INTEGER NOT NULL,updatedAt INTEGER NOT NULL,overviewOrder INTEGER NOT NULL DEFAULT 0,FOREIGN KEY(trackerId) REFERENCES trackers(id))");
         db.execSQL("CREATE TABLE field_records(id INTEGER PRIMARY KEY AUTOINCREMENT,sessionId INTEGER NOT NULL,trackerId INTEGER NOT NULL,fieldId INTEGER NOT NULL,fieldKey TEXT NOT NULL,valuesJson TEXT NOT NULL,createdAt INTEGER NOT NULL,updatedAt INTEGER NOT NULL,UNIQUE(sessionId,fieldId),FOREIGN KEY(sessionId) REFERENCES sessions(id),FOREIGN KEY(fieldId) REFERENCES fields(id))");
         seed(db);
@@ -35,13 +41,11 @@ final class TrackingDatabase extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        db.execSQL("DROP TABLE IF EXISTS item_records");
-        db.execSQL("DROP TABLE IF EXISTS items");
-        db.execSQL("DROP TABLE IF EXISTS field_records");
-        db.execSQL("DROP TABLE IF EXISTS sessions");
-        db.execSQL("DROP TABLE IF EXISTS fields");
-        db.execSQL("DROP TABLE IF EXISTS trackers");
-        onCreate(db);
+        if (oldVersion != 8 || newVersion != 9) {
+            throw new android.database.sqlite.SQLiteException("Unsupported database upgrade "
+                    + oldVersion + " → " + newVersion + "; existing data was not changed");
+        }
+        db.execSQL("ALTER TABLE fields ADD COLUMN decimals INTEGER NOT NULL DEFAULT 1 CHECK(decimals BETWEEN 0 AND 10)");
     }
 
     private void seed(SQLiteDatabase db) {
@@ -60,6 +64,7 @@ final class TrackingDatabase extends SQLiteOpenHelper {
         values.put("createdAt", now);
         values.put("updatedAt", now);
         values.put("overviewOrder", nextOverviewOrder(db, "trackers"));
+        JsonUtil.validateRowText(values);
         return db.insert("trackers", null, values);
     }
 
@@ -83,15 +88,27 @@ final class TrackingDatabase extends SQLiteOpenHelper {
         values.put("incrementValue", inc);
         values.put("required", 0);
         values.put("prefillFromPrevious", prefillFromPrevious ? 1 : 0);
+        JsonUtil.validateRowText(values);
         return db.insert("fields", null, values);
     }
 
     List<Tracker> trackers() {
         SQLiteDatabase db = getReadableDatabase();
         List<Tracker> list = new ArrayList<>();
-        try (Cursor cursor = db.rawQuery("SELECT id FROM trackers ORDER BY overviewOrder,id", null)) {
+        Map<Long, Tracker> byId = new HashMap<>();
+        try (Cursor cursor = db.rawQuery("SELECT " + TRACKER_COLUMNS + " FROM trackers ORDER BY overviewOrder,id", null)) {
             while (cursor.moveToNext()) {
-                list.add(readTracker(db, cursor.getLong(0)));
+                Tracker tracker = readTrackerRow(cursor);
+                list.add(tracker);
+                byId.put(tracker.id, tracker);
+            }
+        }
+        if (!list.isEmpty()) {
+            try (Cursor cursor = db.rawQuery("SELECT " + FIELD_COLUMNS + " FROM fields ORDER BY trackerId,sortOrder,id", null)) {
+                while (cursor.moveToNext()) {
+                    Tracker tracker = byId.get(cursor.getLong(1));
+                    if (tracker != null) tracker.fields.add(readFieldRow(cursor));
+                }
             }
         }
         return list;
@@ -103,40 +120,49 @@ final class TrackingDatabase extends SQLiteOpenHelper {
 
     Tracker readTracker(SQLiteDatabase db, long id) {
         try (Cursor trackerCursor = db.rawQuery(
-                "SELECT id,name,description,createdAt,updatedAt FROM trackers WHERE id=?",
+                "SELECT " + TRACKER_COLUMNS + " FROM trackers WHERE id=?",
                 new String[]{String.valueOf(id)})) {
             if (!trackerCursor.moveToFirst()) {
                 return null;
             }
 
-            Tracker tracker = new Tracker();
-            tracker.id = trackerCursor.getLong(0);
-            tracker.name = trackerCursor.getString(1);
-            tracker.description = trackerCursor.getString(2);
-            tracker.createdAt = trackerCursor.getLong(3);
-            tracker.updatedAt = trackerCursor.getLong(4);
-
+            Tracker tracker = readTrackerRow(trackerCursor);
             try (Cursor fieldCursor = db.rawQuery(
-                    "SELECT id,trackerId,fieldKey,label,type,sortOrder,defaultValue,incrementValue,required,prefillFromPrevious FROM fields WHERE trackerId=? ORDER BY sortOrder,id",
+                    "SELECT " + FIELD_COLUMNS + " FROM fields WHERE trackerId=? ORDER BY sortOrder,id",
                     new String[]{String.valueOf(id)})) {
                 while (fieldCursor.moveToNext()) {
-                    FieldDefinition definition = new FieldDefinition();
-                    definition.id = fieldCursor.getLong(0);
-                    definition.trackerId = fieldCursor.getLong(1);
-                    definition.key = fieldCursor.getString(2);
-                    definition.label = fieldCursor.getString(3);
-                    definition.type = fieldCursor.getString(4);
-                    definition.order = fieldCursor.getInt(5);
-                    definition.defaultValue = fieldCursor.getString(6);
-                    definition.increment = fieldCursor.getDouble(7);
-                    definition.required = fieldCursor.getInt(8) == 1;
-                    definition.prefillFromPrevious = fieldCursor.getInt(9) == 1;
-                    tracker.fields.add(definition);
+                    tracker.fields.add(readFieldRow(fieldCursor));
                 }
             }
 
             return tracker;
         }
+    }
+
+    private Tracker readTrackerRow(Cursor cursor) {
+        Tracker tracker = new Tracker();
+        tracker.id = cursor.getLong(0);
+        tracker.name = cursor.getString(1);
+        tracker.description = cursor.getString(2);
+        tracker.createdAt = cursor.getLong(3);
+        tracker.updatedAt = cursor.getLong(4);
+        return tracker;
+    }
+
+    private FieldDefinition readFieldRow(Cursor cursor) {
+        FieldDefinition field = new FieldDefinition();
+        field.id = cursor.getLong(0);
+        field.trackerId = cursor.getLong(1);
+        field.key = cursor.getString(2);
+        field.label = cursor.getString(3);
+        field.type = cursor.getString(4);
+        field.order = cursor.getInt(5);
+        field.defaultValue = cursor.getString(6);
+        field.increment = cursor.getDouble(7);
+        field.required = cursor.getInt(8) == 1;
+        field.prefillFromPrevious = cursor.getInt(9) == 1;
+        field.decimals = cursor.getInt(10);
+        return field;
     }
 
     List<Session> sessions() {
@@ -206,7 +232,7 @@ final class TrackingDatabase extends SQLiteOpenHelper {
         }
     }
 
-    private long nextOverviewOrder(SQLiteDatabase db, String table) {
+    long nextOverviewOrder(SQLiteDatabase db, String table) {
         try (Cursor cursor = db.rawQuery("SELECT COALESCE(MIN(overviewOrder),0)-1 FROM " + table, null)) {
             return cursor.moveToFirst() ? cursor.getLong(0) : 0;
         }
@@ -241,21 +267,44 @@ final class TrackingDatabase extends SQLiteOpenHelper {
     Map<Long, FieldRecord> records(long sessionId) {
         Map<Long, FieldRecord> records = new HashMap<>();
         try (Cursor cursor = getReadableDatabase().rawQuery(
-                "SELECT id,sessionId,trackerId,fieldId,valuesJson,createdAt,updatedAt FROM field_records WHERE sessionId=?",
+                "SELECT " + RECORD_COLUMNS + " FROM field_records WHERE sessionId=?",
                 new String[]{String.valueOf(sessionId)})) {
             while (cursor.moveToNext()) {
-                FieldRecord record = new FieldRecord();
-                record.id = cursor.getLong(0);
-                record.sessionId = cursor.getLong(1);
-                record.trackerId = cursor.getLong(2);
-                record.fieldId = cursor.getLong(3);
-                record.valuesJson = cursor.getString(4);
-                record.createdAt = cursor.getLong(5);
-                record.updatedAt = cursor.getLong(6);
+                FieldRecord record = readRecordRow(cursor);
                 records.put(record.fieldId, record);
             }
         }
         return records;
+    }
+
+    Map<Long, Map<Long, FieldRecord>> records(List<Session> sessions) {
+        Map<Long, Map<Long, FieldRecord>> records = new HashMap<>();
+        for (Session session : sessions) records.put(session.id, new HashMap<>());
+        for (int offset = 0; offset < sessions.size(); offset += RECORD_BATCH_SIZE) {
+            int count = Math.min(RECORD_BATCH_SIZE, sessions.size() - offset);
+            String[] ids = new String[count];
+            for (int i = 0; i < count; i++) ids[i] = String.valueOf(sessions.get(offset + i).id);
+            try (Cursor cursor = getReadableDatabase().rawQuery("SELECT " + RECORD_COLUMNS
+                    + " FROM field_records WHERE sessionId IN (" + TextUtils.join(",", Collections.nCopies(count, "?")) + ")", ids)) {
+                while (cursor.moveToNext()) {
+                    FieldRecord record = readRecordRow(cursor);
+                    records.get(record.sessionId).put(record.fieldId, record);
+                }
+            }
+        }
+        return records;
+    }
+
+    private FieldRecord readRecordRow(Cursor cursor) {
+        FieldRecord record = new FieldRecord();
+        record.id = cursor.getLong(0);
+        record.sessionId = cursor.getLong(1);
+        record.trackerId = cursor.getLong(2);
+        record.fieldId = cursor.getLong(3);
+        record.valuesJson = cursor.getString(4);
+        record.createdAt = cursor.getLong(5);
+        record.updatedAt = cursor.getLong(6);
+        return record;
     }
 
     void saveRecords(Session session, Map<Long, Map<String, Object>> valuesByFieldId) {
@@ -281,8 +330,12 @@ final class TrackingDatabase extends SQLiteOpenHelper {
         valuesToSave.put("fieldKey", values.isEmpty() ? "" : values.keySet().iterator().next());
         valuesToSave.put("valuesJson", JsonUtil.stringify(values));
         valuesToSave.put("updatedAt", now);
-        valuesToSave.put("createdAt", now);
-        db.insertWithOnConflict("field_records", null, valuesToSave, SQLiteDatabase.CONFLICT_REPLACE);
+        JsonUtil.validateRowText(valuesToSave);
+        if (db.update("field_records", valuesToSave, "sessionId=? AND fieldId=?",
+                new String[]{String.valueOf(session.id), String.valueOf(fieldId)}) == 0) {
+            valuesToSave.put("createdAt", now);
+            db.insertOrThrow("field_records", null, valuesToSave);
+        }
     }
 
     private void touchSession(SQLiteDatabase db, long sessionId, long now) {
@@ -299,10 +352,35 @@ final class TrackingDatabase extends SQLiteOpenHelper {
                 return NO_PREVIOUS;
             }
 
-            JSONObject object = new JSONObject(cursor.getString(0));
-            if (!object.has(key)) {
-                return NO_PREVIOUS;
+            return previousJsonValue(cursor.getString(0), key);
+        }
+    }
+
+    Map<Long, Object> previousValues(long trackerId, List<FieldDefinition> fields) {
+        Map<Long, Object> values = new HashMap<>();
+        Map<Long, FieldDefinition> byId = new HashMap<>();
+        for (FieldDefinition field : fields) byId.put(field.id, field);
+        for (int offset = 0; offset < fields.size(); offset += RECORD_BATCH_SIZE) {
+            int count = Math.min(RECORD_BATCH_SIZE, fields.size() - offset);
+            String[] args = new String[count + 1];
+            args[0] = String.valueOf(trackerId);
+            for (int i = 0; i < count; i++) args[i + 1] = String.valueOf(fields.get(offset + i).id);
+            // SQLite's single MAX picks valuesJson from a latest row; equal timestamps, as before, have no tie order.
+            try (Cursor cursor = getReadableDatabase().rawQuery("SELECT fieldId,valuesJson,MAX(updatedAt) FROM field_records"
+                    + " WHERE trackerId=? AND fieldId IN (" + TextUtils.join(",", Collections.nCopies(count, "?")) + ") GROUP BY fieldId", args)) {
+                while (cursor.moveToNext()) {
+                    long fieldId = cursor.getLong(0);
+                    values.put(fieldId, previousJsonValue(cursor.getString(1), byId.get(fieldId).key));
+                }
             }
+        }
+        return values;
+    }
+
+    private Object previousJsonValue(String json, String key) {
+        try {
+            JSONObject object = new JSONObject(json);
+            if (!object.has(key)) return NO_PREVIOUS;
             return object.isNull(key) ? null : object.get(key);
         } catch (JSONException e) {
             throw new IllegalArgumentException(e);

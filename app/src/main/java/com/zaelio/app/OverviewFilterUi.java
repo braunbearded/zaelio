@@ -12,6 +12,8 @@ import android.widget.ScrollView;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.FragmentActivity;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.LifecycleOwner;
 import com.google.android.material.checkbox.MaterialCheckBox;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
@@ -38,12 +40,36 @@ final class OverviewFilterUi {
     private final AppUi ui;
     private final Runnable refresh;
     private AlertDialog dialog;
+    private MaterialDatePicker<?> datePicker;
 
     OverviewFilterUi(FragmentActivity activity, ThemeStore theme, AppUi ui, Runnable refresh) {
         this.activity = activity;
         this.theme = theme;
         this.ui = ui;
         this.refresh = refresh;
+        androidx.fragment.app.Fragment restored = activity.getSupportFragmentManager().findFragmentByTag("overview-date");
+        if (restored instanceof MaterialDatePicker) {
+            // ponytail: filter drafts are transient; cancel an orphan instead of adding a draft-state layer.
+            datePicker = (MaterialDatePicker<?>) restored;
+            closeDatePicker();
+        }
+        activity.getLifecycle().addObserver(new DefaultLifecycleObserver() {
+            @Override public void onDestroy(LifecycleOwner owner) {
+                if (dialog != null) dialog.dismiss();
+                dialog = null;
+                closeDatePicker();
+            }
+        });
+    }
+
+    private void closeDatePicker() {
+        MaterialDatePicker<?> picker = datePicker;
+        datePicker = null;
+        if (picker != null) {
+            picker.clearOnPositiveButtonClickListeners();
+            picker.clearOnDismissListeners();
+            picker.dismissAllowingStateLoss();
+        }
     }
 
     void show(OverviewOptions options, boolean sessionsTab, List<Tracker> trackers, List<Session> sessions) {
@@ -56,6 +82,13 @@ final class OverviewFilterUi {
         card.setPadding(0, ui.spaceS(), 0, 0);
         populate(card, options, draft, sessionsTab, trackers, sessions);
         dialog = ui.showCardDialog(card);
+        AlertDialog shown = dialog;
+        shown.setOnDismissListener(ignored -> {
+            if (dialog == shown) {
+                dialog = null;
+                closeDatePicker();
+            }
+        });
         if (dialog.getWindow() != null) {
             int height = activity.getResources().getDisplayMetrics().heightPixels * 4 / 5;
             dialog.getWindow().setLayout(dialog.getWindow().getAttributes().width, height);
@@ -68,7 +101,7 @@ final class OverviewFilterUi {
         LinearLayout header = new LinearLayout(activity);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(ui.spaceL(), 0, ui.spaceS(), ui.spaceS());
-        header.addView(ui.text("Filter & Sortierung", 22, theme.primaryTextColor(), true),
+        header.addView(ui.text(ui.t("Filter & Sortierung"), ui.textFilterTitleSp(), theme.primaryTextColor(), true),
                 new LinearLayout.LayoutParams(0, -2, 1));
         header.addView(ui.iconButton(R.drawable.ic_close_24, ui.t("Schließen"), v -> dialog.dismiss()),
                 new LinearLayout.LayoutParams(ui.buttonHeight(), ui.buttonHeight()));
@@ -87,8 +120,8 @@ final class OverviewFilterUi {
         dates.setOrientation(LinearLayout.HORIZONTAL);
         EditText from = dateInput();
         EditText to = dateInput();
-        TextInputLayout fromLayout = ui.outlinedInput("Von", from);
-        TextInputLayout toLayout = ui.outlinedInput("Bis", to);
+        TextInputLayout fromLayout = ui.outlinedInput(ui.t("Von"), from);
+        TextInputLayout toLayout = ui.outlinedInput(ui.t("Bis"), to);
         LinearLayout.LayoutParams fromLp = new LinearLayout.LayoutParams(0, -2, 1);
         fromLp.rightMargin = ui.spaceS();
         dates.addView(fromLayout, fromLp);
@@ -134,12 +167,12 @@ final class OverviewFilterUi {
 
         ui.addSectionHeader(content, "Tracker", "Mehrere auswählen");
         if (trackers.isEmpty()) {
-            content.addView(ui.bodyText(sessionsTab ? "Noch keine Sessions vorhanden" : "Noch keine Tracker vorhanden"));
+            content.addView(ui.bodyText(ui.t(sessionsTab ? "Noch keine Sessions vorhanden" : "Noch keine Tracker vorhanden")));
         }
         for (Tracker tracker : trackers) {
             MaterialCheckBox check = new MaterialCheckBox(activity);
             check.setText(tracker.name == null || tracker.name.trim().isEmpty() ? ui.t("Unbenannter Tracker") : tracker.name);
-            check.setTextSize(ui.sp(16));
+            check.setTextSize(ui.sp(ui.textTitleSp()));
             check.setTextColor(theme.primaryTextColor());
             check.setUseMaterialThemeColors(false);
             check.setButtonTintList(ui.checkedColorStateList());
@@ -162,7 +195,7 @@ final class OverviewFilterUi {
         periods.setSelectionRequired(true);
         periods.setChipSpacing(ui.spaceS());
         for (int i = 0; i < OverviewOptions.PERIOD_LABELS.length; i++) {
-            Chip chip = ui.choiceChip(OverviewOptions.PERIOD_LABELS[i]);
+            Chip chip = ui.choiceChip(ui.t(OverviewOptions.PERIOD_LABELS[i]));
             chip.setId(View.generateViewId());
             chip.setTag(i);
             periods.addView(chip);
@@ -192,7 +225,7 @@ final class OverviewFilterUi {
             radio.setId(View.generateViewId());
             radio.setTag(i);
             radio.setText(ui.t(OverviewOptions.SORT_LABELS[i]));
-            radio.setTextSize(ui.sp(16));
+            radio.setTextSize(ui.sp(ui.textTitleSp()));
             radio.setTextColor(theme.primaryTextColor());
             radio.setUseMaterialThemeColors(false);
             radio.setButtonTintList(ui.checkedColorStateList());
@@ -211,7 +244,7 @@ final class OverviewFilterUi {
         LinearLayout footer = new LinearLayout(activity);
         footer.setGravity(Gravity.CENTER_VERTICAL);
         footer.setPadding(ui.spaceL(), 0, ui.spaceL(), ui.spaceL());
-        Button reset = ui.button("Zurücksetzen", theme.surfaceColor(), theme.accentColor(), theme.surfaceColor());
+        Button reset = ui.button("Zurücksetzen", theme.surfaceColor(), theme.accentTextColor(), theme.surfaceColor());
         reset.setPadding(0, 0, 0, 0);
         reset.setSingleLine(true);
         reset.setOnClickListener(v -> {
@@ -262,10 +295,17 @@ final class OverviewFilterUi {
                 .setValidator(CompositeDateValidator.allOf(Arrays.asList(
                         DateValidatorPointForward.from(range[0]), DateValidatorPointBackward.before(range[1])))).build();
         MaterialDatePicker<Long> picker = MaterialDatePicker.Builder.datePicker()
-                .setTheme(theme.darkMode() ? R.style.OverviewDatePickerDark : R.style.OverviewDatePickerLight)
+                .setTheme(R.style.OverviewDatePicker)
                 .setCalendarConstraints(constraints)
                 .setTitleText(ui.t("Datum auswählen")).setSelection(selected).build();
-        picker.addOnPositiveButtonClickListener(onDate::accept);
+        AlertDialog owner = dialog;
+        datePicker = picker;
+        picker.addOnPositiveButtonClickListener(selection -> {
+            if (dialog == owner && owner != null && owner.isShowing() && datePicker == picker) onDate.accept(selection);
+        });
+        picker.addOnDismissListener(ignored -> {
+            if (datePicker == picker) datePicker = null;
+        });
         picker.show(activity.getSupportFragmentManager(), "overview-date");
     }
 

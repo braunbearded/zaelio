@@ -25,6 +25,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.SQLiteMode;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -198,6 +199,116 @@ public class TrackerJsonRepositoryTest {
 
         assertEquals(JsonUtil.trackerToJson(tracker), JsonUtil.trackerToJson(db.readTracker(tracker.id)));
         assertOriginalRecords(tracker.fields);
+    }
+
+    @Test
+    @SQLiteMode(SQLiteMode.Mode.NATIVE)
+    public void incompatibleTypeChangesRollBackEntireUpdateAndKeepBackupImportable() throws Exception {
+        String before = BackupJsonRepository.exportAll(db);
+        String[] incompatibleTypes = {"string", "int", "float", "string"};
+        for (int i = 0; i < incompatibleTypes.length; i++) {
+            JSONObject json = trackerJson().put("name", "Should roll back");
+            JSONArray fields = json.getJSONArray("fields");
+            fields.getJSONObject(0).put("key", "count");
+            fields.getJSONObject(i).put("type", incompatibleTypes[i])
+                    .put("defaultValue", JSONObject.NULL).put("increment", 1);
+
+            JSONException error = assertThrows(JSONException.class, () -> update(json));
+
+            assertEquals("Feldtyp passt nicht zu gespeicherten Werten.", error.getMessage());
+            assertFalse(db.getWritableDatabase().inTransaction());
+            assertEquals(before, BackupJsonRepository.exportAll(db));
+            assertOriginalRecords(tracker.fields);
+        }
+        db.close();
+        db = new TrackingDatabase(context);
+        assertEquals(before, BackupJsonRepository.exportAll(db));
+        JSONObject retry = trackerJson();
+        retry.getJSONArray("fields").getJSONObject(0).put("key", "count");
+        update(retry);
+        assertEquals(1, BackupJsonRepository.importAll(db, BackupJsonRepository.exportAll(db)));
+    }
+
+    @Test
+    @SQLiteMode(SQLiteMode.Mode.NATIVE)
+    public void typeChangeChecksLaterRecordsAndRollsBackEarlierKeyMigrations() throws Exception {
+        FieldDefinition field = tracker.fields.get(0);
+        Session last = sessions.get(1);
+        db.getWritableDatabase().execSQL("UPDATE field_records SET valuesJson=? WHERE fieldId=? AND sessionId=?",
+                new Object[]{"{\"reps\":-1}", field.id, last.id});
+        originalRecords.get(last.id).put(field.id, db.records(last.id).get(field.id));
+        String before = BackupJsonRepository.exportAll(db);
+        JSONObject json = trackerJson();
+        json.getJSONArray("fields").getJSONObject(0).put("type", "duration").put("key", "count");
+
+        assertThrows(JSONException.class, () -> update(json));
+
+        assertEquals(before, BackupJsonRepository.exportAll(db));
+        assertOriginalRecords(tracker.fields);
+    }
+
+    @Test
+    @SQLiteMode(SQLiteMode.Mode.NATIVE)
+    public void compatibleTypeChangeWithRenameKeepsRecordIdentityAndBackupRoundTrip() throws Exception {
+        FieldDefinition field = tracker.fields.get(0);
+        JSONObject json = trackerJson();
+        json.getJSONArray("fields").getJSONObject(0).put("type", "float").put("key", "count");
+
+        update(json);
+        db.close();
+        db = new TrackingDatabase(context);
+
+        assertEquals("float", db.readTracker(tracker.id).fields.get(0).type);
+        for (Session session : sessions) {
+            FieldRecord before = originalRecords.get(session.id).get(field.id);
+            FieldRecord after = db.records(session.id).get(field.id);
+            assertRecordIdentity(before, after);
+            assertEquals(new JSONObject(before.valuesJson).get(field.key), new JSONObject(after.valuesJson).get("count"));
+        }
+        assertOriginalRecords(tracker.fields.subList(1, tracker.fields.size()));
+        assertEquals(1, BackupJsonRepository.importAll(db, BackupJsonRepository.exportAll(db)));
+        List<Integer> importedValues = new ArrayList<>();
+        for (Session imported : db.sessions()) {
+            if (imported.trackerId == tracker.id) continue;
+            FieldDefinition importedField = db.readTracker(imported.trackerId).fields.get(0);
+            assertEquals("float", importedField.type);
+            assertEquals("count", importedField.key);
+            importedValues.add(new JSONObject(db.records(imported.id).get(importedField.id).valuesJson).getInt("count"));
+        }
+        Collections.sort(importedValues);
+        assertEquals(java.util.Arrays.asList(12, 13), importedValues);
+    }
+
+    @Test
+    @SQLiteMode(SQLiteMode.Mode.NATIVE)
+    public void typeChangesAllowNullMissingEmptyAndAbsentRecordsWithoutRewritingValues() throws Exception {
+        FieldDefinition field = tracker.fields.get(0);
+        db.getWritableDatabase().execSQL("UPDATE field_records SET valuesJson=? WHERE fieldId=? AND sessionId=?",
+                new Object[]{"{\"reps\":null}", field.id, sessions.get(0).id});
+        db.getWritableDatabase().execSQL("UPDATE field_records SET valuesJson='{}' WHERE fieldId=? AND sessionId=?",
+                new Object[]{field.id, sessions.get(1).id});
+        Session empty = db.session(db.createSession(tracker.id));
+        db.saveRecords(empty, Collections.singletonMap(field.id, Collections.singletonMap(field.key, "")));
+        List<Session> selected = new ArrayList<>(sessions);
+        selected.add(empty);
+        Map<Long, FieldRecord> before = new HashMap<>();
+        for (Session session : selected) before.put(session.id, db.records(session.id).get(field.id));
+        JSONObject json = trackerJson();
+        json.getJSONArray("fields").getJSONObject(0).put("type", "string");
+
+        update(json);
+
+        for (Session session : selected) {
+            FieldRecord after = db.records(session.id).get(field.id);
+            assertRecordIdentity(before.get(session.id), after);
+            assertEquals(before.get(session.id).valuesJson, after.valuesJson);
+        }
+        long copyId = TrackerJsonRepository.duplicateTracker(db, tracker.id, "Unnamed", "Copy");
+        JSONObject copy = new JSONObject(JsonUtil.trackerToJson(db.readTracker(copyId)));
+        copy.getJSONArray("fields").getJSONObject(0).put("type", "int");
+        TrackerJsonRepository.updateTracker(db, copyId, copy.toString());
+        assertEquals("int", db.readTracker(copyId).fields.get(0).type);
+        assertEquals(2, BackupJsonRepository.importAll(db, BackupJsonRepository.exportAll(db)));
     }
 
     @Test

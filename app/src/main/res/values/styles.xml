@@ -1,20 +1,100 @@
 <resources>
     <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="colorPrimary">#2563eb</item>
-        <item name="colorSecondary">#0f766e</item>
-        <item name="colorTertiary">#7c3aed</item>
-        <item name="colorSurface">#ffffff</item>
-        <item name="colorSurfaceVariant">#f1f5f9</item>
-        <item name="colorOnSurface">#101828</item>
-        <item name="colorOutline">#d0d5dd</item>
+        <item name="colorPrimaryContainer">?attr/colorSurfaceVariant</item>
+        <item name="colorOnPrimaryContainer">?attr/colorPrimary</item>
+        <item name="colorSecondary">?attr/colorPrimary</item>
+        <item name="colorOnSecondary">?attr/colorOnPrimary</item>
+        <item name="colorSecondaryContainer">?attr/colorSurfaceVariant</item>
+        <item name="colorOnSecondaryContainer">?attr/colorOnSurfaceVariant</item>
+        <item name="colorTertiary">?attr/colorPrimary</item>
+        <item name="colorOnTertiary">?attr/colorOnPrimary</item>
+        <item name="colorTertiaryContainer">?attr/colorSurfaceVariant</item>
+        <item name="colorOnTertiaryContainer">?attr/colorOnSurfaceVariant</item>
+        <item name="colorSurfaceContainerLowest">?attr/colorSurface</item>
+        <item name="colorSurfaceContainerLow">?attr/colorSurfaceVariant</item>
+        <item name="colorSurfaceContainer">?attr/colorSurfaceVariant</item>
+        <item name="colorSurfaceContainerHigh">?attr/colorSurfaceVariant</item>
+        <item name="colorSurfaceContainerHighest">?attr/colorSurfaceVariant</item>
     </style>
-    <style name="OverviewDatePickerLight" parent="ThemeOverlay.Material3.MaterialCalendar">
+    <style name="AppTheme.Light" parent="AppTheme">
+        <item name="android:colorBackground">#f8fafc</item>
         <item name="colorSurface">#ffffff</item>
+        <item name="colorSurfaceVariant">#f9fafb</item>
         <item name="colorOnSurface">#101828</item>
+        <item name="colorOnSurfaceVariant">#475467</item>
+        <item name="colorOutline">#e4e7ec</item>
+        <item name="colorError">#b42318</item>
+        <item name="colorOnError">#ffffff</item>
+        <item name="colorErrorContainer">#fff5f5</item>
+        <item name="colorOnErrorContainer">#b42318</item>
     </style>
-    <style name="OverviewDatePickerDark" parent="ThemeOverlay.Material3.MaterialCalendar">
+    <style name="AppTheme.Dark" parent="AppTheme.Light">
+        <item name="android:colorBackground">#0b1220</item>
         <item name="colorSurface">#111827</item>
+        <item name="colorSurfaceVariant">#1f2937</item>
         <item name="colorOnSurface">#f8fafc</item>
+        <item name="colorOnSurfaceVariant">#cbd5e1</item>
+        <item name="colorOutline">#334155</item>
+        <item name="colorError">#fda29b</item>
+        <item name="colorOnError">#000000</item>
+        <item name="colorErrorContainer">#3f1d1d</item>
+        <item name="colorOnErrorContainer">#fda29b</item>
     </style>
+    <style name="AccentPalette" parent="">
+        <item name="colorOnPrimary">#ffffff</item>
+        <item name="android:colorAccent">?attr/colorPrimary</item>
+    </style>
+    <style name="AccentPalette.Dark" parent="AccentPalette">
+        <item name="colorOnPrimary">#000000</item>
+    </style>
+    <style name="AccentBlueLight" parent="AccentPalette">
+        <item name="colorPrimary">@color/accent_text_blue_light</item>
+    </style>
+    <style name="AccentTealLight" parent="AccentPalette">
+        <item name="colorPrimary">@color/accent_text_teal_light</item>
+    </style>
+    <style name="AccentGreenLight" parent="AccentPalette">
+        <item name="colorPrimary">@color/accent_text_green_light</item>
+    </style>
+    <style name="AccentOrangeLight" parent="AccentPalette">
+        <item name="colorPrimary">@color/accent_text_orange_light</item>
+    </style>
+    <style name="AccentRedLight" parent="AccentPalette">
+        <item name="colorPrimary">@color/accent_text_red_light</item>
+    </style>
+    <style name="AccentVioletLight" parent="AccentPalette">
+        <item name="colorPrimary">@color/accent_text_violet_light</item>
+    </style>
+    <style name="AccentPinkLight" parent="AccentPalette">
+        <item name="colorPrimary">@color/accent_text_pink_light</item>
+    </style>
+    <style name="AccentIndigoLight" parent="AccentPalette">
+        <item name="colorPrimary">@color/accent_text_indigo_light</item>
+    </style>
+    <style name="AccentBlueDark" parent="AccentPalette.Dark">
+        <item name="colorPrimary">@color/accent_text_blue_dark</item>
+    </style>
+    <style name="AccentTealDark" parent="AccentPalette.Dark">
+        <item name="colorPrimary">@color/accent_text_teal_dark</item>
+    </style>
+    <style name="AccentGreenDark" parent="AccentPalette.Dark">
+        <item name="colorPrimary">@color/accent_text_green_dark</item>
+    </style>
+    <style name="AccentOrangeDark" parent="AccentPalette.Dark">
+        <item name="colorPrimary">@color/accent_text_orange_dark</item>
+    </style>
+    <style name="AccentRedDark" parent="AccentPalette.Dark">
+        <item name="colorPrimary">@color/accent_text_red_dark</item>
+    </style>
+    <style name="AccentVioletDark" parent="AccentPalette.Dark">
+        <item name="colorPrimary">@color/accent_text_violet_dark</item>
+    </style>
+    <style name="AccentPinkDark" parent="AccentPalette.Dark">
+        <item name="colorPrimary">@color/accent_text_pink_dark</item>
+    </style>
+    <style name="AccentIndigoDark" parent="AccentPalette.Dark">
+        <item name="colorPrimary">@color/accent_text_indigo_dark</item>
+    </style>
+    <style name="OverviewDatePicker" parent="ThemeOverlay.Material3.MaterialCalendar" />
 </resources>

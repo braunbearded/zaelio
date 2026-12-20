@@ -1,35 +1,49 @@
 package com.zaelio.app;
 
+import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.fragment.app.FragmentActivity;
-import android.content.Intent;
+import androidx.lifecycle.ViewModelProvider;
+import android.content.Context;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Toast;
+import android.widget.TextView;
 
 import com.zaelio.app.theme.ThemeStore;
 import com.zaelio.app.ui.AppUi;
 import com.zaelio.app.ui.SettingsUi;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends FragmentActivity {
-    private static final int REQUEST_IMPORT_JSON = 10;
-    private static final int REQUEST_EXPORT_JSON = 11;
+    private final ActivityResultLauncher<String[]> importDocument = registerForActivityResult(
+            new ActivityResultContracts.OpenDocument(), uri -> {
+                pickingDocument = false;
+                if (uri != null) startTransfer(uri, true);
+                updateTransferButtons();
+            });
+    private final ActivityResultLauncher<String> exportDocument = registerForActivityResult(
+            new ActivityResultContracts.CreateDocument("application/json"), uri -> {
+                pickingDocument = false;
+                if (uri != null) startTransfer(uri, false);
+                updateTransferButtons();
+            });
 
     private TrackingDatabase db;
     private ThemeStore theme;
@@ -40,19 +54,51 @@ public class MainActivity extends FragmentActivity {
     private LinearLayout root;
     private int currentTab = 0;
     private int transferMode = 0;
+    private boolean pickingDocument;
+    private DataTransferViewModel transfer;
+    private final List<Button> transferButtons = new ArrayList<>();
+    private TextView transferStatus;
+    private String currentScreen = "home";
     private long lastBackPressMs = 0;
     private Runnable currentBackAction;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(new ThemeStore(base).configuredContext(base));
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
         theme = new ThemeStore(this);
+        Locale.setDefault(theme.locale());
+        theme.applyNativeTheme(this);
+        super.onCreate(savedInstanceState);
+        EdgeToEdge.enable(this);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         ui = new AppUi(this, theme);
         db = new TrackingDatabase(this);
         settingsUi = new SettingsUi(this, theme, ui, this::refreshSettings, this::refreshHome);
         trackerFlowUi = new TrackerFlowUi(this, db, theme, ui, handler, () -> showHome(0), () -> showHome(1), this::setBackAction);
         homeUi = new HomeUi(this, db, theme, ui, trackerFlowUi::openSession, trackerFlowUi::editTracker, this::refreshHome);
+        transfer = new ViewModelProvider(this,
+                new ViewModelProvider.AndroidViewModelFactory(getApplication())).get(DataTransferViewModel.class);
+        transfer.result().observe(this, result -> {
+            if (result == null) return;
+            transfer.consumeResult();
+            updateTransferButtons();
+            String message;
+            if (result.error != null) {
+                message = ui.t(result.importing ? "Import fehlgeschlagen: " : "Export fehlgeschlagen: ") + ui.t(result.error);
+            } else if (result.importing) {
+                message = ui.t("Import abgeschlossen (") + result.count + " " + ui.t(result.mode == 2 ? "Sessions" : "Tracker") + ")";
+            } else {
+                message = ui.t("Export gespeichert");
+            }
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            if (result.importing && result.error == null && ("transfer".equals(currentScreen)
+                    || ("home".equals(currentScreen) && !trackerFlowUi.hasOpenScreen()))) refreshHome();
+        });
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
@@ -70,28 +116,60 @@ public class MainActivity extends FragmentActivity {
                 Toast.makeText(MainActivity.this, ui.t("Zum Beenden erneut Zurück drücken"), Toast.LENGTH_SHORT).show();
             }
         });
-        showHome(0);
+        try {
+            db.getReadableDatabase();
+        } catch (android.database.sqlite.SQLiteException e) {
+            currentScreen = "database-error";
+            base();
+            LinearLayout body = ui.screenBody(root, "Datenbank konnte nicht geöffnet werden", null);
+            body.addView(ui.bodyText(e.getMessage()));
+            Button exit = ui.secondaryButton("Beenden");
+            exit.setOnClickListener(v -> finish());
+            body.addView(exit);
+            return;
+        }
+        if (savedInstanceState != null) {
+            currentTab = savedInstanceState.getInt("currentTab", 0);
+            transferMode = savedInstanceState.getInt("transferMode", 0);
+            pickingDocument = savedInstanceState.getBoolean("pickingDocument", false);
+            currentScreen = savedInstanceState.getString("currentScreen", "home");
+        }
+        if (trackerFlowUi.restoreState(savedInstanceState)) return;
+        switch (currentScreen) {
+            case "transfer": showDataTransferScreen(); break;
+            case "settings":
+                showSettingsScreen();
+                restoreScrollY(root, savedInstanceState.getInt("settingsScrollY", 0));
+                break;
+            case "about": showAboutScreen(); break;
+            default: showHome(currentTab);
+        }
     }
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
-            return;
-        }
-        if (requestCode == REQUEST_IMPORT_JSON) {
-            importJson(data.getData());
-        } else if (requestCode == REQUEST_EXPORT_JSON) {
-            exportJson(data.getData());
-        }
+    protected void onSaveInstanceState(Bundle outState) {
+        trackerFlowUi.saveState(outState);
+        outState.putInt("currentTab", currentTab);
+        outState.putInt("transferMode", transferMode);
+        outState.putBoolean("pickingDocument", pickingDocument);
+        outState.putString("currentScreen", currentScreen);
+        outState.putInt("settingsScrollY", "settings".equals(currentScreen) ? currentScrollY(root) : 0);
+        super.onSaveInstanceState(outState);
+    }
+
+    @Override
+    protected void onPause() {
+        trackerFlowUi.flushChanges();
+        super.onPause();
     }
 
     @Override
     protected void onDestroy() {
-        handler.removeCallbacksAndMessages(null);
         if (trackerFlowUi != null) {
-            trackerFlowUi.clearTimers();
+            trackerFlowUi.flushChanges();
+            trackerFlowUi.closeScreen();
         }
+        handler.removeCallbacksAndMessages(null);
         if (db != null) {
             db.close();
         }
@@ -103,6 +181,11 @@ public class MainActivity extends FragmentActivity {
     }
 
     private void refreshSettings() {
+        if (!theme.nativeConfigurationMatches(this)) {
+            recreate();
+            return;
+        }
+        theme.applyNativeTheme(this);
         int scrollY = currentScrollY(root);
         ViewGroup parent = (ViewGroup) root.getParent();
         if (parent == null) {
@@ -113,6 +196,7 @@ public class MainActivity extends FragmentActivity {
         LinearLayout newRoot = new LinearLayout(this);
         newRoot.setOrientation(LinearLayout.VERTICAL);
         newRoot.setBackgroundColor(theme.backgroundColor());
+        ui.applyWindowInsets(newRoot);
         newRoot.setAlpha(0f);
         settingsUi.render(newRoot);
         parent.addView(newRoot, oldRoot.getLayoutParams());
@@ -134,7 +218,7 @@ public class MainActivity extends FragmentActivity {
     }
 
     private Button floatingActionButton(int tab) {
-        return ui.floatingActionButton(v -> {
+        return ui.floatingActionButton(ui.t(tab == 0 ? "Neue Session" : "Neuen Tracker anlegen"), v -> {
             if (tab == 0) {
                 trackerFlowUi.chooseTracker();
             } else {
@@ -144,13 +228,18 @@ public class MainActivity extends FragmentActivity {
     }
 
     private void base() {
+        transferButtons.clear();
+        transferStatus = null;
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(theme.backgroundColor());
+        ui.applyWindowInsets(root);
         setContentView(root);
     }
 
     private void showHome(int tab) {
+        trackerFlowUi.closeScreen();
+        currentScreen = "home";
         currentTab = tab;
         setBackAction(null);
         base();
@@ -164,10 +253,18 @@ public class MainActivity extends FragmentActivity {
         FrameLayout body = new FrameLayout(this);
         content.addView(body, new FrameLayout.LayoutParams(-1, -1));
 
-        if (tab == 0) {
-            homeUi.renderSessions(body);
-        } else {
-            homeUi.renderTrackers(body);
+        try {
+            if (tab == 0) homeUi.renderSessions(body);
+            else homeUi.renderTrackers(body);
+        } catch (android.database.sqlite.SQLiteBlobTooBigException e) {
+            body.removeAllViews();
+            ScrollView scroll = new ScrollView(this);
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(ui.spaceL(), ui.spaceL(), ui.spaceL(), ui.floatingActionClearance());
+            box.addView(ui.readErrorCard(() -> showHome(tab)));
+            scroll.addView(box);
+            body.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         }
 
         content.addView(floatingActionButton(tab));
@@ -183,12 +280,18 @@ public class MainActivity extends FragmentActivity {
     }
 
     private void showDataTransferScreen() {
+        currentScreen = "transfer";
         setBackAction(this::refreshHome);
         base();
         LinearLayout box = ui.screenBody(root, "Daten übertragen", this::refreshHome);
         box.addView(transferCard("Vollständiges Backup", "Tracker und Sessions", 0));
         box.addView(transferCard("Nur Tracker", "Vorlagen ohne Session-Einträge", 1));
         box.addView(transferCard("Nur Sessions", "Gespeicherte Einträge", 2));
+        box.addView(ui.bodyText(ui.t("JSON-Exporte sind unverschlüsselt. Bewahre sie an einem sicheren Ort auf.")));
+        box.addView(ui.bodyText(ui.t("Import und Export sind auf 16 MiB pro Datei begrenzt. Wähle bei großen Beständen einen kleineren Übertragungsumfang.")));
+        transferStatus = ui.bodyText(ui.t("Übertragung läuft …"));
+        box.addView(transferStatus);
+        updateTransferButtons();
     }
 
     private View transferCard(String title, String subtitle, int mode) {
@@ -198,6 +301,8 @@ public class MainActivity extends FragmentActivity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         Button importButton = ui.secondaryButton("Importieren");
         Button exportButton = ui.primaryButton("Exportieren");
+        transferButtons.add(importButton);
+        transferButtons.add(exportButton);
         importButton.setOnClickListener(v -> chooseImportJson(mode));
         exportButton.setOnClickListener(v -> chooseExportJson(mode));
         row.addView(importButton, new LinearLayout.LayoutParams(0, -2, 1));
@@ -212,62 +317,46 @@ public class MainActivity extends FragmentActivity {
     }
 
     private void chooseImportJson(int mode) {
+        if (!canChooseDocument()) return;
         transferMode = mode;
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/json");
-        startActivityForResult(intent, REQUEST_IMPORT_JSON);
+        pickingDocument = true;
+        updateTransferButtons();
+        importDocument.launch(new String[]{"application/json"});
     }
 
     private void chooseExportJson(int mode) {
+        if (!canChooseDocument()) return;
         transferMode = mode;
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/json");
-        intent.putExtra(Intent.EXTRA_TITLE, "zaelio-" + transferName(mode) + "-" + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date()) + ".json");
-        startActivityForResult(intent, REQUEST_EXPORT_JSON);
+        pickingDocument = true;
+        updateTransferButtons();
+        exportDocument.launch("zaelio-" + transferName(mode) + "-" + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date()) + ".json");
     }
 
-    private void importJson(Uri uri) {
-        try (InputStream in = getContentResolver().openInputStream(uri)) {
-            String json = readAll(in);
-            int count = transferMode == 1
-                    ? BackupJsonRepository.importTrackers(db, json, ui.t("Importierter Tracker"))
-                    : transferMode == 2 ? BackupJsonRepository.importSessions(db, json) : BackupJsonRepository.importAll(db, json, ui.t("Importierter Tracker"));
-            Toast.makeText(this, ui.t("Import abgeschlossen (") + count + " " + ui.t("Tracker") + ")", Toast.LENGTH_LONG).show();
-            refreshHome();
-        } catch (Exception e) {
-            Toast.makeText(this, ui.t("Import fehlgeschlagen: ") + e.getMessage(), Toast.LENGTH_LONG).show();
+    private boolean canChooseDocument() {
+        if (pickingDocument || transfer.isBusy()) {
+            Toast.makeText(this, ui.t("Übertragung läuft …"), Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        return true;
+    }
+
+    private void startTransfer(Uri uri, boolean importing) {
+        if (!transfer.start(uri, importing, transferMode, ui.t("Importierter Tracker"))) {
+            Toast.makeText(this, ui.t("Übertragung läuft …"), Toast.LENGTH_SHORT).show();
         }
     }
 
-    private void exportJson(Uri uri) {
-        try (OutputStream out = getContentResolver().openOutputStream(uri)) {
-            String json = transferMode == 1
-                    ? BackupJsonRepository.exportTrackers(db)
-                    : transferMode == 2 ? BackupJsonRepository.exportSessions(db) : BackupJsonRepository.exportAll(db);
-            out.write(json.getBytes(StandardCharsets.UTF_8));
-            Toast.makeText(this, ui.t("Export gespeichert"), Toast.LENGTH_SHORT).show();
-        } catch (Exception e) {
-            Toast.makeText(this, ui.t("Export fehlgeschlagen: ") + e.getMessage(), Toast.LENGTH_LONG).show();
-        }
+    private void updateTransferButtons() {
+        for (Button button : transferButtons) button.setEnabled(!pickingDocument && !transfer.isBusy());
+        if (transferStatus != null) transferStatus.setVisibility(transfer.isBusy() ? View.VISIBLE : View.GONE);
     }
 
     private String transferName(int mode) {
         return mode == 1 ? "trackers" : mode == 2 ? "sessions" : "backup";
     }
 
-    private String readAll(InputStream in) throws java.io.IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[4096];
-        int read;
-        while ((read = in.read(buffer)) != -1) {
-            out.write(buffer, 0, read);
-        }
-        return out.toString("UTF-8");
-    }
-
     private void showSettingsScreen() {
+        currentScreen = "settings";
         setBackAction(this::refreshHome);
         base();
         settingsUi.render(root);
@@ -302,6 +391,7 @@ public class MainActivity extends FragmentActivity {
     }
 
     private void showAboutScreen() {
+        currentScreen = "about";
         setBackAction(this::refreshHome);
         base();
         settingsUi.renderAbout(root);

@@ -4,8 +4,10 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.net.Uri;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -73,7 +75,7 @@ public final class SettingsUi {
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.setPadding(ui.spaceL(), ui.spaceM(), ui.spaceM(), ui.spaceM());
 
-        TextView labelView = ui.text(label, 15, theme.primaryTextColor(), true);
+        TextView labelView = ui.text(ui.t(label), 15, theme.primaryTextColor(), true);
         row.addView(labelView, new LinearLayout.LayoutParams(0, -2, 1));
 
         TextView valueView = ui.metaText(value);
@@ -139,30 +141,28 @@ public final class SettingsUi {
         preview.setOrientation(LinearLayout.VERTICAL);
         preview.setPadding(0, ui.spaceS(), 0, 0);
 
-        String size = theme.fieldSize();
-        int inputHeight = ui.px("large".equals(size) ? 64 : "compact".equals(size) ? 48 : 56);
-        int textLines = "large".equals(size) ? 3 : "compact".equals(size) ? 1 : 2;
+        EditText number = previewInput("12", InputType.TYPE_CLASS_NUMBER);
+        preview.addView(ui.outlinedInput(ui.t("Zahlfeld"), number, ui.sessionFieldHeight()));
 
-        TextView number = previewBox(ui.t("Zahlfeld: 12"), inputHeight);
-        preview.addView(number, new LinearLayout.LayoutParams(-1, inputHeight));
-
-        TextView text = previewBox(ui.t("Textfeld") + "\n" + (textLines > 1 ? ui.t("zweite Zeile") + "\n" : "") + (textLines > 2 ? ui.t("dritte Zeile") : ""), -2);
-        text.setMinLines(textLines);
+        int textLines = theme.fieldSizeIndex() + 1;
+        EditText text = previewInput(ui.t("Textfeld") + (textLines > 1 ? "\n" + ui.t("zweite Zeile") : "")
+                + (textLines > 2 ? "\n" + ui.t("dritte Zeile") : ""),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        text.setMinLines(1);
+        text.setMaxLines(ui.sessionTextMaxLines());
+        text.setGravity(Gravity.TOP | Gravity.START);
         LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(-1, -2);
         textLp.topMargin = ui.spaceS();
-        preview.addView(text, textLp);
+        preview.addView(ui.outlinedInput(ui.t("Textfeld"), text), textLp);
         return preview;
     }
 
-    private TextView previewBox(String text, int height) {
-        TextView view = ui.bodyText(text);
-        view.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        view.setPadding(ui.spaceM(), 0, ui.spaceM(), 0);
-        view.setBackground(ui.makeRoundedCard(theme.surfaceAltColor(), theme.borderColor()));
-        if (height > 0) {
-            view.setMinHeight(height);
-        }
-        return view;
+    private EditText previewInput(String value, int inputType) {
+        EditText input = ui.textInput("", value, inputType);
+        input.setTextSize(ui.sp(ui.textSessionInputSp()));
+        input.setFocusable(false);
+        input.setCursorVisible(false);
+        return input;
     }
 
     private View choiceCard(String title, int count, int selected, int idBase, IntFunction<String> labelAt, IntConsumer selectAt) {
@@ -199,7 +199,7 @@ public final class SettingsUi {
         Chip chip = new Chip(activity);
         chip.setId(id);
         chip.setText(label);
-        chip.setTextSize(ui.sp(14));
+        chip.setTextSize(ui.sp(ui.textBodySp()));
         styleChoiceChip(chip, selected);
         return chip;
     }
@@ -225,7 +225,7 @@ public final class SettingsUi {
     private void styleChoiceChip(Chip chip, boolean selected) {
         chip.setCheckable(true);
         chip.setClickable(true);
-        chip.setTextColor(selected ? theme.accentColor() : theme.primaryTextColor());
+        chip.setTextColor(selected ? theme.accentTextColor() : theme.primaryTextColor());
         chip.setChipBackgroundColor(ColorStateList.valueOf(selected ? theme.accentSoftColor() : theme.surfaceAltColor()));
         chip.setChipStrokeColor(ColorStateList.valueOf(selected ? theme.accentColor() : theme.borderColor()));
         chip.setChipStrokeWidth(ui.strokeWidth());
@@ -273,7 +273,7 @@ public final class SettingsUi {
         Chip chip = choiceChip(id, ui.t(theme.accentName(index)), index == theme.accentIndex());
         int accent = theme.accentColor(index);
         boolean selected = index == theme.accentIndex();
-        chip.setTextColor(selected ? android.graphics.Color.WHITE : accent);
+        chip.setTextColor(selected ? theme.onAccentColor(index) : theme.accentTextColor(index));
         chip.setChipBackgroundColor(ColorStateList.valueOf(selected ? accent : theme.accentSoftColor(index)));
         chip.setChipStrokeColor(ColorStateList.valueOf(accent));
         return chip;

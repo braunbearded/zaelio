@@ -11,8 +11,10 @@ import android.graphics.drawable.RippleDrawable;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.text.method.DigitsKeyListener;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewParent;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -21,7 +23,13 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.appcompat.content.res.AppCompatResources;
 import androidx.core.graphics.ColorUtils;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.zaelio.app.I18n;
 import com.zaelio.app.R;
@@ -43,13 +51,12 @@ public final class AppUi {
     private static final int SPACE_L_DP = 16;
     private static final int SPACE_DIALOG_Y_DP = 18;
     private static final int SPACE_XL_DP = 20;
-    private static final int CHECK_ROW_HEIGHT_DP = 40;
+    private static final int CHECK_ROW_HEIGHT_DP = 48;
     private static final int BUTTON_HEIGHT_DP = 48;
     private static final int ICON_BUTTON_SIZE_DP = 48;
     private static final int ROW_HEIGHT_DP = 56;
-    private static final int DRAG_HANDLE_WIDTH_DP = 28;
-    private static final int LIST_ACTION_WIDTH_DP = 36;
-    private static final int BOTTOM_SAFE_PADDING_DP = 104;
+    private static final int DRAG_HANDLE_WIDTH_DP = 48;
+    private static final int LIST_ACTION_WIDTH_DP = 48;
 
     private final Activity activity;
     private final ThemeStore theme;
@@ -57,6 +64,23 @@ public final class AppUi {
     public AppUi(Activity activity, ThemeStore theme) {
         this.activity = activity;
         this.theme = theme;
+    }
+
+    public void applyWindowInsets(View root) {
+        int left = root.getPaddingLeft();
+        int top = root.getPaddingTop();
+        int right = root.getPaddingRight();
+        int bottom = root.getPaddingBottom();
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
+            Insets insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            view.setPadding(left + insets.left, top + insets.top, right + insets.right, bottom + insets.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+        root.post(() -> ViewCompat.requestApplyInsets(root));
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(activity.getWindow(), activity.getWindow().getDecorView());
+        controller.setAppearanceLightStatusBars(!theme.darkMode());
+        controller.setAppearanceLightNavigationBars(!theme.darkMode());
     }
 
     public String t(String text) {
@@ -69,9 +93,10 @@ public final class AppUi {
         return view;
     }
 
+    // Render data verbatim; callers translate UI labels explicitly with t().
     public TextView text(String text, float sizeSp, int color, boolean bold) {
         TextView view = new TextView(activity);
-        view.setText(t(text));
+        view.setText(text);
         view.setTextSize(sp(sizeSp));
         view.setTextColor(color);
         view.setTypeface(bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -79,7 +104,7 @@ public final class AppUi {
     }
 
     public TextView titleText(String text) {
-        return text(text, 16, theme.primaryTextColor(), true);
+        return text(text, textTitleSp(), theme.primaryTextColor(), true);
     }
 
     public TextView metaText(String text) {
@@ -87,7 +112,7 @@ public final class AppUi {
     }
 
     public TextView bodyText(String text) {
-        return text(text, 14, theme.secondaryTextColor(), false);
+        return text(text, textBodySp(), theme.secondaryTextColor(), false);
     }
 
     public LinearLayout twoLineText(TextView title, TextView meta) {
@@ -106,7 +131,7 @@ public final class AppUi {
         button.setText(t(text));
         button.setAllCaps(false);
         button.setTextColor(textColor);
-        button.setTextSize(sp(14));
+        button.setTextSize(sp(textBodySp()));
         button.setTypeface(Typeface.DEFAULT_BOLD);
         button.setCornerRadius(px(CORNER_RADIUS_DP));
         button.setMinHeight(px(BUTTON_HEIGHT_DP));
@@ -124,7 +149,7 @@ public final class AppUi {
     }
 
     public Button primaryButton(String text) {
-        return button(text, theme.accentColor(), Color.WHITE, theme.accentColor());
+        return button(text, theme.accentColor(), theme.onAccentColor(), theme.accentColor());
     }
 
     public Button secondaryButton(String text) {
@@ -136,11 +161,11 @@ public final class AppUi {
     }
 
     public Button dangerButton(String text) {
-        return button(text, theme.cautionFillColor(), 0xffb42318, theme.cautionStrokeColor());
+        return button(text, theme.cautionFillColor(), theme.dangerTextColor(), theme.cautionStrokeColor());
     }
 
     public Button backButton(String text) {
-        return button(text, theme.surfaceColor(), theme.accentColor(), theme.accentColor());
+        return button(text, theme.surfaceColor(), theme.accentTextColor(), theme.accentTextColor());
     }
 
     public View bottomNav(boolean sessionsSelected, View.OnClickListener onSessions, View.OnClickListener onTracker) {
@@ -148,7 +173,8 @@ public final class AppUi {
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                buttonHeight() + spaceXl()));
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        nav.setMinimumHeight(buttonHeight() + spaceXl());
         nav.setBackgroundColor(theme.navigationBarColor());
         nav.setElevation(spaceS());
         nav.addView(navItem(t("Sessions"), android.R.drawable.ic_menu_agenda, sessionsSelected, onSessions),
@@ -162,6 +188,10 @@ public final class AppUi {
         FrameLayout item = new FrameLayout(activity);
         item.setClickable(true);
         item.setFocusable(true);
+        item.setContentDescription(label);
+        ViewCompat.setScreenReaderFocusable(item, true);
+        item.setSelected(selected);
+        item.setMinimumHeight(buttonHeight() + spaceXl());
         item.setBackground(squareRipple(theme.navigationBarColor(), theme.withAlpha(theme.accentColor(), 0x18)));
         item.setOnClickListener(onClick);
 
@@ -170,13 +200,13 @@ public final class AppUi {
         content.setGravity(Gravity.CENTER);
         content.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         content.setPadding(0, spaceS(), 0, spaceS());
 
-        Drawable icon = activity.getDrawable(iconRes);
+        Drawable icon = AppCompatResources.getDrawable(activity, iconRes);
         if (icon != null) {
             icon = icon.mutate();
-            icon.setTint(selected ? theme.accentColor() : theme.mutedTextColor());
+            icon.setTint(selected ? theme.accentTextColor() : theme.mutedTextColor());
         }
 
         ImageView iconView = new ImageView(activity);
@@ -189,9 +219,8 @@ public final class AppUi {
         labelView.setText(label);
         labelView.setTextSize(sp(11));
         labelView.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        labelView.setIncludeFontPadding(false);
-        labelView.setSingleLine();
-        labelView.setTextColor(selected ? theme.accentColor() : theme.mutedTextColor());
+        labelView.setMaxLines(2);
+        labelView.setTextColor(selected ? theme.accentTextColor() : theme.mutedTextColor());
         labelView.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -199,29 +228,35 @@ public final class AppUi {
         labelLp.topMargin = spaceXs();
         content.addView(labelView, labelLp);
 
+        content.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         item.addView(content);
         return item;
     }
 
-    public Button floatingActionButton(View.OnClickListener onClick) {
+    public Button floatingActionButton(String contentDescription, View.OnClickListener onClick) {
         MaterialButton fab = new MaterialButton(activity);
         fab.setText("+");
+        fab.setContentDescription(contentDescription);
         fab.setAllCaps(false);
         fab.setTextSize(sp(26));
         fab.setTypeface(Typeface.DEFAULT_BOLD);
-        fab.setTextColor(0xffffffff);
+        fab.setTextColor(theme.onAccentColor());
         fab.setCornerRadius(px(CORNER_RADIUS_DP));
         fab.setBackgroundTintList(ColorStateList.valueOf(theme.accentColor()));
-        fab.setRippleColor(ColorStateList.valueOf(theme.withAlpha(Color.WHITE, 0x22)));
+        fab.setRippleColor(ColorStateList.valueOf(theme.withAlpha(theme.onAccentColor(), 0x22)));
         fab.setElevation(spaceSm());
         fab.setMinWidth(px(ICON_BUTTON_SIZE_DP));
         fab.setMinHeight(px(ICON_BUTTON_SIZE_DP));
         fab.setInsetTop(0);
         fab.setInsetBottom(0);
         fab.setPadding(0, 0, 0, spaceXs());
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(px(ICON_BUTTON_SIZE_DP), px(ICON_BUTTON_SIZE_DP), Gravity.END | Gravity.BOTTOM);
+        android.graphics.Paint.FontMetricsInt metrics = fab.getPaint().getFontMetricsInt();
+        int textHeight = metrics.bottom - metrics.top + fab.getPaddingBottom();
+        fab.setMinHeight(Math.max(px(ICON_BUTTON_SIZE_DP), textHeight));
+        fab.setMinimumHeight(Math.max(px(ICON_BUTTON_SIZE_DP), textHeight));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.BOTTOM);
         lp.rightMargin = spaceXl();
-        lp.bottomMargin = spaceXl();
+        lp.bottomMargin = spaceS();
         fab.setLayoutParams(lp);
         fab.setOnClickListener(onClick);
         return fab;
@@ -237,10 +272,10 @@ public final class AppUi {
         bar.setElevation(strokeWidth());
 
         TextView title = new TextView(activity);
-        title.setText(t(titleText));
-        title.setTextSize(sp(20));
+        title.setText(titleText);
+        title.setTextSize(sp(textScreenTitleSp()));
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(theme.accentColor());
+        title.setTextColor(theme.accentTextColor());
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, -2, 1f);
         bar.addView(title, titleLp);
 
@@ -256,7 +291,7 @@ public final class AppUi {
         MaterialButton button = new MaterialButton(activity);
         button.setText("");
         button.setAllCaps(false);
-        button.setIcon(activity.getDrawable(iconRes));
+        button.setIcon(AppCompatResources.getDrawable(activity, iconRes));
         button.setIconTint(ColorStateList.valueOf(theme.primaryTextColor()));
         button.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
         button.setIconPadding(0);
@@ -282,6 +317,18 @@ public final class AppUi {
         return card;
     }
 
+    public LinearLayout readErrorCard(Runnable retry) {
+        LinearLayout card = contentCard();
+        addSectionHeader(card, "Daten konnten nicht gelesen werden", null);
+        card.addView(bodyText(t("Ein gespeicherter Text ist für Android zu groß. Deine Daten wurden nicht verändert.")));
+        Button button = secondaryButton("Erneut versuchen");
+        button.setOnClickListener(v -> retry.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = spaceM();
+        card.addView(button, lp);
+        return card;
+    }
+
     public LinearLayout compactCard() {
         LinearLayout card = contentCard();
         card.setPadding(spaceM(), spaceS(), spaceS(), spaceS());
@@ -299,12 +346,12 @@ public final class AppUi {
     public EditText textInput(String label, String value, int inputType) {
         EditText input = new TextInputEditText(activity);
         input.setText(value == null ? "" : value);
-        input.setHint(t(label));
+        input.setHint(label);
         input.setInputType(inputType);
         input.setPadding(spaceM(), spaceM(), spaceM(), spaceM());
         input.setBackground(makeRoundedCard(theme.surfaceColor(), theme.borderColor()));
         input.setTextColor(theme.primaryTextColor());
-        input.setTextSize(sp(16));
+        input.setTextSize(sp(textInputSp()));
         input.setHintTextColor(theme.mutedTextColor());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = spaceM();
@@ -313,7 +360,7 @@ public final class AppUi {
     }
 
     public LinearLayout screenBody(LinearLayout root, String title, Runnable onBack) {
-        root.addView(appBar(title, false, null));
+        root.addView(appBar(t(title), false, null));
         ScrollView scrollView = new ScrollView(activity);
         scrollView.setFillViewport(true);
         LinearLayout body = new LinearLayout(activity);
@@ -347,7 +394,7 @@ public final class AppUi {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(rowHeight());
         if (leading != null) {
-            row.addView(leading, new LinearLayout.LayoutParams(dragHandleWidth(), rowHeight()));
+            row.addView(leading, new LinearLayout.LayoutParams(dragHandleWidth(), -1));
         }
         row.addView(content, new LinearLayout.LayoutParams(0, -2, 1));
         addListAction(row, primaryAction);
@@ -357,7 +404,7 @@ public final class AppUi {
 
     private void addListAction(LinearLayout row, View action) {
         if (action != null) {
-            row.addView(action, new LinearLayout.LayoutParams(listActionWidth(), rowHeight()));
+            row.addView(action, new LinearLayout.LayoutParams(listActionWidth(), -1));
         }
     }
 
@@ -370,8 +417,12 @@ public final class AppUi {
     }
 
     public TextInputLayout outlinedInput(String hint, EditText input) {
+        return outlinedInput(hint, input, rowHeight());
+    }
+
+    public TextInputLayout outlinedInput(String hint, EditText input, int minHeight) {
         TextInputLayout layout = new TextInputLayout(activity);
-        layout.setHint(t(hint));
+        layout.setHint(hint);
         layout.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
         layout.setBoxBackgroundColor(theme.surfaceColor());
         layout.setBoxStrokeColorStateList(inputBorderStateList());
@@ -384,12 +435,31 @@ public final class AppUi {
         input.setHintTextColor(inputHintStateList());
         input.setBackground(null);
         boolean multiline = (input.getInputType() & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
-        layout.addView(input, new LinearLayout.LayoutParams(-1, multiline ? -2 : rowHeight()));
+        if (!multiline) {
+            input.setMinHeight(minHeight);
+            input.setMinimumHeight(minHeight);
+        }
+        layout.addView(input, new LinearLayout.LayoutParams(-1, -2));
         return layout;
     }
 
+    public void allowDecimalSeparators(EditText input) {
+        input.setKeyListener(DigitsKeyListener.getInstance("0123456789+-.,eE"));
+        input.setRawInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
+    }
+
+    public void setInputError(EditText input, String message) {
+        for (ViewParent parent = input.getParent(); parent != null; parent = parent.getParent()) {
+            if (parent instanceof TextInputLayout) {
+                ((TextInputLayout) parent).setError(message == null ? null : t(message));
+                return;
+            }
+        }
+        input.setError(message == null ? null : t(message));
+    }
+
     public ColorStateList inputHintStateList() {
-        int accent = theme.accentColor();
+        int accent = theme.accentTextColor();
         int normal = theme.mutedTextColor();
         return new ColorStateList(
                 new int[][]{
@@ -402,7 +472,7 @@ public final class AppUi {
     }
 
     public ColorStateList inputBorderStateList() {
-        int accent = theme.accentColor();
+        int accent = theme.accentTextColor();
         int normal = theme.darkMode() ? theme.secondaryTextColor() : theme.borderColor();
         return new ColorStateList(
                 new int[][]{
@@ -416,13 +486,13 @@ public final class AppUi {
 
     public ColorStateList checkedColorStateList() {
         return new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{theme.accentColor(), theme.mutedTextColor()});
+                new int[]{theme.accentTextColor(), theme.mutedTextColor()});
     }
 
     public Chip choiceChip(String label) {
         Chip chip = new Chip(activity);
-        chip.setText(t(label));
-        chip.setTextSize(sp(14));
+        chip.setText(label);
+        chip.setTextSize(sp(textBodySp()));
         chip.setCheckable(true);
         chip.setCheckedIconVisible(false);
         chip.setShapeAppearanceModel(ShapeAppearanceModel.builder().setAllCornerSizes(buttonHeight() / 2f).build());
@@ -431,7 +501,7 @@ public final class AppUi {
         chip.setTextStartPadding(0);
         chip.setTextEndPadding(0);
         int[][] states = {new int[]{android.R.attr.state_checked}, new int[]{}};
-        chip.setTextColor(new ColorStateList(states, new int[]{Color.WHITE, theme.primaryTextColor()}));
+        chip.setTextColor(new ColorStateList(states, new int[]{theme.onAccentColor(), theme.primaryTextColor()}));
         chip.setChipBackgroundColor(new ColorStateList(states, new int[]{theme.accentColor(), theme.surfaceAltColor()}));
         chip.setChipStrokeColor(new ColorStateList(states, new int[]{theme.accentColor(), theme.borderColor()}));
         chip.setChipStrokeWidth(strokeWidth());
@@ -450,10 +520,13 @@ public final class AppUi {
         return chip;
     }
 
-    public TextView listIcon(String text) {
+    public TextView listIcon(String text, String contentDescription) {
         TextView view = new TextView(activity);
         view.setText(text);
-        view.setTextSize(sp(24));
+        view.setContentDescription(contentDescription);
+        view.setMinimumWidth(buttonHeight());
+        view.setMinimumHeight(buttonHeight());
+        view.setTextSize(sp(textActionSp()));
         view.setTextColor(theme.mutedTextColor());
         view.setGravity(Gravity.CENTER);
         view.setClickable(true);
@@ -470,6 +543,11 @@ public final class AppUi {
         view.setClickable(true);
         view.setFocusable(true);
         return view;
+    }
+
+    public void describeExpansion(View toggle, String label, boolean expanded) {
+        toggle.setContentDescription(t(expanded ? "Feld einklappen" : "Feld ausklappen") + ": " + label);
+        ViewCompat.setStateDescription(toggle, t(expanded ? "Ausgeklappt" : "Eingeklappt"));
     }
 
     public void animateCollapse(View content, boolean collapsed) {
@@ -504,6 +582,13 @@ public final class AppUi {
         return dialog;
     }
 
+    private androidx.appcompat.app.AlertDialog showScrollableCardDialog(View content) {
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setFillViewport(true);
+        scroll.addView(content);
+        return showCardDialog(scroll);
+    }
+
     public void showActionMenu(String title, ActionItem... items) {
         LinearLayout card = contentCard();
         card.setPadding(spaceXl(), spaceL(), spaceXl(), spaceL());
@@ -522,11 +607,15 @@ public final class AppUi {
             lp.bottomMargin = i == items.length - 1 ? 0 : spaceS();
             card.addView(button, lp);
         }
-        dialog[0] = showCardDialog(card);
+        dialog[0] = showScrollableCardDialog(card);
     }
 
     public ActionItem action(String label, Runnable action) {
-        return new ActionItem(t(label), action, label.toLowerCase().contains("löschen"));
+        return new ActionItem(t(label), action, false);
+    }
+
+    public ActionItem deleteAction(String label, Runnable action) {
+        return new ActionItem(t(label), action, true);
     }
 
     public static final class ActionItem {
@@ -542,29 +631,29 @@ public final class AppUi {
     }
 
     public void addDialogTitle(LinearLayout card, String text) {
-        TextView title = tv(text, 20);
+        TextView title = tv(t(text), textScreenTitleSp());
         title.setPadding(0, 0, 0, spaceM());
         card.addView(title);
     }
 
     public void addDialogMessage(LinearLayout card, String text) {
         TextView message = new TextView(activity);
-        message.setText(t(text));
-        message.setTextSize(sp(14));
+        message.setText(text);
+        message.setTextSize(sp(textBodySp()));
         message.setTextColor(theme.secondaryTextColor());
         message.setPadding(0, 0, 0, px(SPACE_DIALOG_Y_DP));
         card.addView(message);
     }
 
     public void addSectionHeader(LinearLayout container, String titleText, String subtitleText) {
-        TextView title = tv(titleText, 18);
+        TextView title = tv(t(titleText), textSectionTitleSp());
         title.setPadding(0, 0, 0, spaceXs());
         container.addView(title);
 
         if (subtitleText != null && !subtitleText.isEmpty()) {
             TextView subtitle = new TextView(activity);
             subtitle.setText(t(subtitleText));
-            subtitle.setTextSize(sp(14));
+            subtitle.setTextSize(sp(textBodySp()));
             subtitle.setTextColor(theme.secondaryTextColor());
             subtitle.setPadding(0, 0, 0, spaceM());
             container.addView(subtitle);
@@ -588,7 +677,7 @@ public final class AppUi {
         card.addView(buttons);
 
         final androidx.appcompat.app.AlertDialog[] dialog = new androidx.appcompat.app.AlertDialog[1];
-        dialog[0] = showCardDialog(card);
+        dialog[0] = showScrollableCardDialog(card);
         dialog[0].setOnDismissListener(d -> {
             if (onDismiss != null) {
                 onDismiss.run();
@@ -658,6 +747,14 @@ public final class AppUi {
         return px(BUTTON_HEIGHT_DP);
     }
 
+    public int sessionFieldHeight() {
+        return px(48 + 8 * theme.fieldSizeIndex());
+    }
+
+    public int sessionTextMaxLines() {
+        return theme.fieldSizeIndex() == 0 ? 3 : theme.fieldSizeIndex() == 2 ? 10 : 6;
+    }
+
     public int cornerRadius() {
         return px(CORNER_RADIUS_DP);
     }
@@ -682,12 +779,49 @@ public final class AppUi {
         return px(LIST_ACTION_WIDTH_DP);
     }
 
-    public int bottomSafePadding() {
-        return px(BOTTOM_SAFE_PADDING_DP);
+    public int floatingActionClearance() {
+        return buttonHeight() + 2 * spaceXl() + spaceL();
     }
 
     public int px(int dp) {
         return Math.round(dp * activity.getResources().getDisplayMetrics().density);
+    }
+
+    // Nominal SP roles: text()/tv() scale them; direct setTextSize() callers apply sp() once.
+    public float textBodySp() {
+        return 14;
+    }
+
+    public float textTitleSp() {
+        return 16;
+    }
+
+    public float textInputSp() {
+        return 16;
+    }
+
+    public float textSessionInputSp() {
+        return 18;
+    }
+
+    public float textSectionTitleSp() {
+        return 18;
+    }
+
+    public float textScreenTitleSp() {
+        return 20;
+    }
+
+    public float textFilterTitleSp() {
+        return 22;
+    }
+
+    public float textOverviewTitleSp() {
+        return 24;
+    }
+
+    public float textActionSp() {
+        return 24;
     }
 
     public float sp(float value) {

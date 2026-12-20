@@ -1,13 +1,22 @@
 package com.zaelio.app;
 
 import android.graphics.drawable.Drawable;
+import android.os.Bundle;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewParent;
+import android.view.accessibility.AccessibilityEvent;
+import android.widget.Button;
 import android.widget.LinearLayout;
+
+import androidx.core.view.AccessibilityDelegateCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 
 import com.zaelio.app.ui.AppUi;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.IntConsumer;
 
 final class ReorderHelper {
@@ -27,12 +36,46 @@ final class ReorderHelper {
         final float[] oldTranslationY = new float[1];
         final float[] oldTranslationZ = new float[1];
         final Drawable[] oldBackground = new Drawable[1];
+        final boolean[] dragged = new boolean[1];
+        ViewCompat.setAccessibilityDelegate(handle, new AccessibilityDelegateCompat() {
+            @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfoCompat info) {
+                super.onInitializeAccessibilityNodeInfo(view, info);
+                info.setClassName(Button.class.getName());
+                info.setStateDescription(String.format(ui.t("Position %d von %d"),
+                        container.indexOfChild(movedView) + 1, container.getChildCount()));
+                if (canMove(container, movedView, -1)) {
+                    info.addAction(new AccessibilityNodeInfoCompat.AccessibilityActionCompat(R.id.accessibility_move_up, ui.t("Nach oben")));
+                }
+                if (canMove(container, movedView, 1)) {
+                    info.addAction(new AccessibilityNodeInfoCompat.AccessibilityActionCompat(R.id.accessibility_move_down, ui.t("Nach unten")));
+                }
+            }
+
+            @Override public boolean performAccessibilityAction(View view, int action, Bundle args) {
+                if (action == R.id.accessibility_move_up || action == R.id.accessibility_move_down) {
+                    return moveAccessible(handle, container, movedView,
+                            action == R.id.accessibility_move_up ? -1 : 1, onChange, afterSwap);
+                }
+                return super.performAccessibilityAction(view, action, args);
+            }
+        });
+        handle.setOnClickListener(v -> {
+            List<AppUi.ActionItem> actions = new ArrayList<>();
+            if (canMove(container, movedView, -1)) {
+                actions.add(ui.action("Nach oben", () -> moveAccessible(handle, container, movedView, -1, onChange, afterSwap)));
+            }
+            if (canMove(container, movedView, 1)) {
+                actions.add(ui.action("Nach unten", () -> moveAccessible(handle, container, movedView, 1, onChange, afterSwap)));
+            }
+            if (!actions.isEmpty()) ui.showActionMenu("Verschieben", actions.toArray(new AppUi.ActionItem[0]));
+        });
         handle.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
                 disallowParentIntercept(v, true);
                 startY[0] = event.getRawY();
                 consumedY[0] = 0;
+                dragged[0] = false;
                 oldElevation[0] = movedView.getElevation();
                 oldTranslationY[0] = movedView.getTranslationY();
                 oldTranslationZ[0] = movedView.getTranslationZ();
@@ -45,6 +88,7 @@ final class ReorderHelper {
                 return true;
             }
             if (action == MotionEvent.ACTION_MOVE) {
+                if (Math.abs(event.getRawY() - startY[0]) > ui.spaceS()) dragged[0] = true;
                 float delta = clampEdgeDelta(container, movedView, event.getRawY() - startY[0] - consumedY[0]);
                 movedView.setTranslationY(oldTranslationY[0] + delta);
                 int direction = delta > 0 ? 1 : -1;
@@ -74,10 +118,26 @@ final class ReorderHelper {
                 movedView.setBackground(oldBackground[0]);
                 movedView.animate().translationY(oldTranslationY[0]).alpha(1f).setDuration(ANIMATION_MS).start();
                 disallowParentIntercept(v, false);
+                if (action == MotionEvent.ACTION_UP && !dragged[0]) v.performClick();
                 return true;
             }
             return false;
         });
+    }
+
+    private static boolean moveAccessible(View handle, LinearLayout container, View movedView, int direction,
+                                          Runnable onChange, IntConsumer afterSwap) {
+        if (!canMove(container, movedView, direction)) return false;
+        swapSibling(container, movedView, direction);
+        if (afterSwap != null) afterSwap.accept(direction);
+        onChange.run();
+        handle.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+        return true;
+    }
+
+    private static boolean canMove(LinearLayout container, View movedView, int direction) {
+        int from = container.indexOfChild(movedView);
+        return from >= 0 && from + direction >= 0 && from + direction < container.getChildCount();
     }
 
     private static float clampEdgeDelta(LinearLayout container, View movedView, float delta) {
@@ -93,7 +153,7 @@ final class ReorderHelper {
     private static int distance(LinearLayout container, View movedView, int direction) {
         int fromIndex = container.indexOfChild(movedView);
         int toIndex = fromIndex + direction;
-        return fromIndex < 0 || toIndex < 0 || toIndex >= container.getChildCount()
+        return !canMove(container, movedView, direction)
                 ? 0
                 : heightWithMargins(container.getChildAt(toIndex));
     }
@@ -101,7 +161,7 @@ final class ReorderHelper {
     private static int swapSibling(LinearLayout container, View movedView, int direction) {
         int fromIndex = container.indexOfChild(movedView);
         int toIndex = fromIndex + direction;
-        if (fromIndex < 0 || toIndex < 0 || toIndex >= container.getChildCount()) {
+        if (!canMove(container, movedView, direction)) {
             return 0;
         }
         View sibling = container.getChildAt(toIndex);

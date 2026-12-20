@@ -3,9 +3,8 @@ package com.zaelio.app;
 import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
-import android.graphics.Typeface;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -20,7 +19,7 @@ import com.zaelio.app.theme.ThemeStore;
 import com.zaelio.app.ui.AppUi;
 import com.google.android.material.textfield.TextInputEditText;
 
-import java.util.Locale;
+import java.util.HashMap;
 import java.util.Map;
 
 final class FieldInputUi {
@@ -29,6 +28,8 @@ final class FieldInputUi {
     private final AppUi ui;
     private final Handler handler;
     private final Map<String, Long> timers;
+    private final Map<String, Runnable> ticks = new HashMap<>();
+    private final Map<String, TextView> timerDisplays = new HashMap<>();
 
     FieldInputUi(Activity activity, ThemeStore theme, AppUi ui, Handler handler, Map<String, Long> timers) {
         this.activity = activity;
@@ -54,37 +55,61 @@ final class FieldInputUi {
         ImageView expand = ui.expandIcon();
         LinearLayout header = ui.listRow(null, title, expand);
         fieldBox.addView(header);
+        TextView requiredStatus = field.required ? ui.metaText("") : null;
+        if (requiredStatus != null) {
+            requiredStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            requiredStatus.setPadding(0, 0, ui.spaceS(), ui.spaceS());
+            fieldBox.addView(requiredStatus);
+        }
 
         LinearLayout content = new LinearLayout(activity);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(0, ui.spaceS(), ui.spaceS(), 0);
         fieldBox.addView(content);
-        View.OnClickListener toggle = v -> setCollapsed(content, expand, content.getVisibility() == View.VISIBLE);
+        View.OnClickListener toggle = v -> setCollapsed(content, expand, header, field.label, content.getVisibility() == View.VISIBLE);
         header.setOnClickListener(toggle);
         expand.setOnClickListener(toggle);
-        setCollapsed(content, expand, collapsed);
+        setCollapsed(content, expand, header, field.label, collapsed);
 
         Object value = values.get(field.key);
         if ("string".equals(field.type)) {
             stringControl(content, field, value, inputs, onChange);
-            return;
-        }
-        if ("duration".equals(field.type)) {
+        } else if ("duration".equals(field.type)) {
             timerControl(content, field, value, inputs, onChange);
-            return;
+        } else {
+            numericControl(content, field, value, inputs, onChange);
         }
-        numericControl(content, field, value, inputs, onChange);
+        if (requiredStatus != null) {
+            EditText input = (EditText) inputs.get(field.key);
+            Runnable update = () -> updateRequiredStatus(field, input, requiredStatus);
+            ui.onTextChanged(input, update);
+            update.run();
+        }
+    }
+
+    private void updateRequiredStatus(FieldDefinition field, EditText input, TextView status) {
+        String label;
+        try {
+            boolean complete = "duration".equals(field.type) ? (Long) input.getTag() > 0
+                    : "string".equals(field.type) ? !input.getText().toString().trim().isEmpty()
+                    : FormatUtil.parseValue(input.getText().toString(), field.type) != null;
+            label = ui.t(complete ? "Pflichtfeld: ausgefüllt" : "Pflichtfeld: Wert fehlt");
+        } catch (IllegalArgumentException e) {
+            label = ui.t("Pflichtfeld: ungültiger Wert");
+        }
+        // Timer ticks must not repeatedly announce an unchanged completion state.
+        if (!label.contentEquals(status.getText())) status.setText(label);
     }
 
     private void stringControl(LinearLayout fieldBox, FieldDefinition field, Object value, Map<String, View> inputs, Runnable onChange) {
         EditText editText = styledEditText(value);
         editText.setSingleLine(false);
         editText.setMinLines(1);
-        editText.setMaxLines(stringMaxLines());
+        editText.setMaxLines(ui.sessionTextMaxLines());
         editText.setHorizontallyScrolling(false);
         editText.setGravity(Gravity.TOP | Gravity.START);
         editText.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        editText.setTextSize(ui.sp(18));
+        editText.setTextSize(ui.sp(ui.textSessionInputSp()));
         editText.setPadding(ui.spaceM(), ui.spaceM(), ui.spaceM(), ui.spaceM());
         ui.onTextChanged(editText, onChange);
         fieldBox.addView(ui.outlinedInput(field.label, editText), new LinearLayout.LayoutParams(-1, -2));
@@ -93,43 +118,59 @@ final class FieldInputUi {
 
     private void timerControl(LinearLayout fieldBox, FieldDefinition field, Object value, Map<String, View> inputs, Runnable onChange) {
         EditText display = styledEditText(FormatUtil.formatMs(FormatUtil.toLong(value)));
-        display.setTextSize(ui.sp(18));
+        display.setTextSize(ui.sp(ui.textSessionInputSp()));
         display.setPadding(ui.spaceM(), ui.spaceM(), ui.spaceM(), ui.spaceM());
         display.setFocusable(false);
         display.setCursorVisible(false);
         display.setInputType(InputType.TYPE_NULL);
         display.setTag(FormatUtil.toLong(value));
-        int timerHeight = numericHeight();
         LinearLayout.LayoutParams displayLp = new LinearLayout.LayoutParams(-1, -2);
         displayLp.bottomMargin = ui.spaceS();
-        fieldBox.addView(ui.outlinedInput(field.label, display), displayLp);
+        fieldBox.addView(ui.outlinedInput(field.label, display, ui.sessionFieldHeight()), displayLp);
 
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         Button toggle = timers.containsKey(field.key) ? ui.dangerButton("Stop") : ui.primaryButton("Start");
         Button reset = ui.ghostButton("Reset");
-        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(0, timerHeight, 2f);
+        styleTimerToggle(toggle, field.label, timers.containsKey(field.key));
+        reset.setContentDescription(ui.t("Timer zurücksetzen") + ": " + field.label);
+        toggle.setMinHeight(ui.sessionFieldHeight());
+        toggle.setMinimumHeight(ui.sessionFieldHeight());
+        reset.setMinHeight(ui.sessionFieldHeight());
+        reset.setMinimumHeight(ui.sessionFieldHeight());
+        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(0, -2, 2f);
         toggleLp.rightMargin = ui.spaceS();
         row.addView(toggle, toggleLp);
-        row.addView(reset, new LinearLayout.LayoutParams(0, timerHeight, 1f));
+        row.addView(reset, new LinearLayout.LayoutParams(0, -2, 1f));
         fieldBox.addView(row);
 
+        timerDisplays.put(field.key, display);
+        Runnable tick = new Runnable() {
+            @Override public void run() {
+                if (timers.containsKey(field.key)) {
+                    updateTimer(field.key, display);
+                    handler.postDelayed(this, 500);
+                }
+            }
+        };
+        ticks.put(field.key, tick);
         toggle.setOnClickListener(v -> {
             if (timers.containsKey(field.key)) {
-                timers.remove(field.key);
-                styleTimerToggle(toggle, false);
+                updateTimer(field.key, display);
+                stopTimer(field.key);
+                styleTimerToggle(toggle, field.label, false);
             } else {
                 long current = (Long) display.getTag();
-                timers.put(field.key, System.currentTimeMillis() - current);
-                styleTimerToggle(toggle, true);
-                tick(display, field.key);
+                timers.put(field.key, SystemClock.elapsedRealtime() - current);
+                styleTimerToggle(toggle, field.label, true);
+                tick.run();
             }
             onChange.run();
         });
         reset.setOnClickListener(v -> {
-            timers.remove(field.key);
-            styleTimerToggle(toggle, false);
+            stopTimer(field.key);
+            styleTimerToggle(toggle, field.label, false);
             display.setTag(0L);
             display.setText(FormatUtil.formatMs(0));
             onChange.run();
@@ -141,39 +182,61 @@ final class FieldInputUi {
     private void numericControl(LinearLayout fieldBox, FieldDefinition field, Object value, Map<String, View> inputs, Runnable onChange) {
         Button minus = ui.ghostButton("−");
         Button plus = ui.primaryButton("+");
+        minus.setContentDescription(ui.t("Wert verringern") + ": " + field.label);
+        plus.setContentDescription(ui.t("Wert erhöhen") + ": " + field.label);
         EditText editText = styledEditText(value);
         editText.setInputType("int".equals(field.type)
                 ? InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED
                 : InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
-        editText.setTextSize(ui.sp(18));
+        if ("float".equals(field.type)) {
+            ui.allowDecimalSeparators(editText);
+        }
+        editText.setTextSize(ui.sp(ui.textSessionInputSp()));
         editText.setPadding(ui.spaceM(), ui.spaceM(), ui.spaceM(), ui.spaceM());
 
         View.OnClickListener adjust = v -> {
-            hideKeyboard(editText);
-            double current = FormatUtil.parseDouble(editText.getText().toString(), 0);
-            current += v == plus ? field.increment : -field.increment;
-            editText.setText("int".equals(field.type)
-                    ? String.valueOf(Math.round(current))
-                    : String.format(Locale.US, "%." + field.decimals + "f", current));
+            try {
+                String adjusted = FormatUtil.adjustNumber(editText.getText().toString(), field.type,
+                        field.increment, v == plus, field.decimals);
+                hideKeyboard(editText);
+                editText.setText(adjusted);
+            } catch (IllegalArgumentException | ArithmeticException e) {
+                ui.setInputError(editText, "Ungültige Zahl");
+            }
         };
         minus.setOnClickListener(adjust);
         plus.setOnClickListener(adjust);
-        ui.onTextChanged(editText, onChange);
 
         LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(-1, -2);
         inputLp.bottomMargin = ui.spaceS();
-        fieldBox.addView(ui.outlinedInput(field.label, editText), inputLp);
+        fieldBox.addView(ui.outlinedInput(field.label, editText, ui.sessionFieldHeight()), inputLp);
+        Runnable validate = () -> {
+            try {
+                FormatUtil.parseValue(editText.getText().toString(), field.type);
+                ui.setInputError(editText, null);
+            } catch (IllegalArgumentException e) {
+                ui.setInputError(editText, "Ungültige Zahl");
+            }
+        };
+        validate.run();
+        ui.onTextChanged(editText, () -> {
+            validate.run();
+            onChange.run();
+        });
 
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        int buttonHeight = numericHeight();
-        minus.setTextSize(ui.sp(24));
-        plus.setTextSize(ui.sp(24));
-        LinearLayout.LayoutParams minusLp = new LinearLayout.LayoutParams(0, buttonHeight, 1f);
+        minus.setTextSize(ui.sp(ui.textActionSp()));
+        plus.setTextSize(ui.sp(ui.textActionSp()));
+        minus.setMinHeight(ui.sessionFieldHeight());
+        minus.setMinimumHeight(ui.sessionFieldHeight());
+        plus.setMinHeight(ui.sessionFieldHeight());
+        plus.setMinimumHeight(ui.sessionFieldHeight());
+        LinearLayout.LayoutParams minusLp = new LinearLayout.LayoutParams(0, -2, 1f);
         minusLp.rightMargin = ui.spaceS();
         row.addView(minus, minusLp);
-        row.addView(plus, new LinearLayout.LayoutParams(0, buttonHeight, 1f));
+        row.addView(plus, new LinearLayout.LayoutParams(0, -2, 1f));
         fieldBox.addView(row);
         inputs.put(field.key, editText);
     }
@@ -189,27 +252,47 @@ final class FieldInputUi {
     }
 
 
-    private void setCollapsed(View content, ImageView expand, boolean collapsed) {
+    private void setCollapsed(View content, ImageView expand, View header, String label, boolean collapsed) {
+        ui.describeExpansion(header, label, !collapsed);
+        ui.describeExpansion(expand, label, !collapsed);
         expand.animate().rotation(collapsed ? 0f : 180f).setDuration(150).start();
         ui.animateCollapse(content, collapsed);
     }
 
-    private void styleTimerToggle(Button button, boolean running) {
+    private void styleTimerToggle(Button button, String label, boolean running) {
         button.setText(running ? ui.t("Stop") : ui.t("Start"));
-        button.setTextColor(running ? 0xffb42318 : Color.WHITE);
+        button.setContentDescription(button.getText() + ": " + label);
+        button.setTextColor(running ? theme.dangerTextColor() : theme.onAccentColor());
         button.setBackgroundTintList(ColorStateList.valueOf(running ? theme.cautionFillColor() : theme.accentColor()));
     }
 
-    private void tick(TextView display, String key) {
-        Long startedAt = timers.get(key);
-        if (startedAt == null) {
-            return;
+    void updateTimers() {
+        for (Map.Entry<String, TextView> entry : timerDisplays.entrySet()) {
+            updateTimer(entry.getKey(), entry.getValue());
         }
+    }
 
-        long elapsed = System.currentTimeMillis() - startedAt;
-        display.setTag(elapsed);
-        display.setText(FormatUtil.formatMs(elapsed));
-        handler.postDelayed(() -> tick(display, key), 500);
+    void clearTimers() {
+        for (Runnable tick : ticks.values()) {
+            handler.removeCallbacks(tick);
+        }
+        ticks.clear();
+        timers.clear();
+        timerDisplays.clear();
+    }
+
+    private void stopTimer(String key) {
+        timers.remove(key);
+        handler.removeCallbacks(ticks.get(key));
+    }
+
+    private void updateTimer(String key, TextView display) {
+        Long startedAt = timers.get(key);
+        if (startedAt != null) {
+            long elapsed = SystemClock.elapsedRealtime() - startedAt;
+            display.setTag(elapsed);
+            display.setText(FormatUtil.formatMs(elapsed));
+        }
     }
 
     private void hideKeyboard(View view) {
@@ -221,17 +304,6 @@ final class FieldInputUi {
             inputMethodManager.hideSoftInputFromWindow(view.getWindowToken(), 0);
         }
         view.clearFocus();
-    }
-
-
-    private int stringMaxLines() {
-        String size = theme.fieldSize();
-        return "large".equals(size) ? 10 : "compact".equals(size) ? 3 : 6;
-    }
-
-    private int numericHeight() {
-        String size = theme.fieldSize();
-        return ui.px("large".equals(size) ? 64 : "compact".equals(size) ? 48 : 56);
     }
 
 }

@@ -15,17 +15,29 @@ android {
         unitTests.includeAndroidResources = true
     }
 
+    compileOptions {
+        coreLibraryDesugaringEnabled true
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
+    }
+
+    bundle {
+        language {
+            enableSplit = false
+        }
     }
 
     defaultConfig {
         applicationId = 'com.zaelio.app'
         minSdk = 23
         targetSdk = 36
-        versionCode = 11
-        versionName = '1.0.10'
+        versionCode = 12
+        versionName = '1.0.11'
     }
 
     signingConfigs {
@@ -86,6 +98,7 @@ afterEvaluate {
 }
 
 dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
     implementation 'com.google.android.material:material:1.14.0'
 
     testImplementation 'junit:junit:4.13.2'

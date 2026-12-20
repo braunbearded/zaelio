@@ -107,7 +107,7 @@ public class HomeUiTest {
     @Test
     public void popupUsesCurrentTrackersAndDraftsApplyOnlyOnConfirmation() {
         assertEquals(Arrays.asList(second, first, third), visibleIds());
-        assertEquals(3, find(body, View.class, v -> "Verschieben".equals(v.getContentDescription())).size());
+        assertEquals(3, reorderHandles().size());
         AlertDialog dialog = openFilters();
         assertEquals(2, find(dialogView(dialog), MaterialCheckBox.class, v -> true).size());
         check(dialog, "Lesen").performClick();
@@ -124,7 +124,7 @@ public class HomeUiTest {
         assertEquals(Arrays.asList(second), visibleIds());
         assertNotNull(text(body, "1 von 3 Sessions"));
         assertNotNull(text(body, "Filter (1)"));
-        assertEquals(0, find(body, View.class, v -> "Verschieben".equals(v.getContentDescription())).size());
+        assertEquals(0, reorderHandles().size());
         assertEquals(Arrays.asList(second, first, third), databaseSessionIds());
         assertEquals(1, new OverviewOptions(activity, "sessions").filterCount());
         Chip active = find(body, Chip.class, chip -> "Lesen".contentEquals(chip.getText())).get(0);
@@ -143,7 +143,7 @@ public class HomeUiTest {
         button(dialogView(dialog), "3 Sessions anzeigen").performClick();
         assertEquals(Arrays.asList(third, second, first), visibleIds());
         assertEquals(Arrays.asList(second, first, third), databaseSessionIds());
-        assertEquals(0, find(body, View.class, v -> "Verschieben".equals(v.getContentDescription())).size());
+        assertEquals(0, reorderHandles().size());
         home = new HomeUi(activity, db, theme, new AppUi(activity, theme), id -> {}, id -> {}, this::render);
         render();
         assertEquals(Arrays.asList(third, second, first), visibleIds());
@@ -313,8 +313,10 @@ public class HomeUiTest {
                 assertSame(heading.getParent(), panel.getParent());
                 assertNotNull(panel.getBackground());
                 assertTrue(panel.getTop() > heading.getBottom());
-                ScrollView list = find(body, ScrollView.class, v -> true).get(0);
-                assertTrue(list.getTop() > panel.getBottom());
+                ScrollView scroll = find(body, ScrollView.class, v -> true).get(0);
+                ViewGroup layout = (ViewGroup) scroll.getChildAt(0);
+                assertSame(heading.getParent(), layout);
+                assertTrue(layout.getChildAt(2).getTop() > panel.getBottom());
             }
         }
     }
@@ -352,9 +354,9 @@ public class HomeUiTest {
                         View card = find(body, View.class, v -> v.getTag() instanceof Long).get(0);
                         assertEquals(((GradientDrawable) card.getBackground()).getColor().getDefaultColor(), panelColor);
                         for (MaterialButton control : find(controls, MaterialButton.class, v -> true)) {
-                            assertEquals(theme.accentColor(), control.getCurrentTextColor());
+                            assertEquals(theme.accentTextColor(), control.getCurrentTextColor());
                             assertNotNull(control.getIcon());
-                            assertEquals(theme.accentColor(), control.getIconTint().getDefaultColor());
+                            assertEquals(theme.accentTextColor(), control.getIconTint().getDefaultColor());
                             assertEquals(theme.surfaceColor(), control.getBackgroundTintList().getDefaultColor());
                         }
                         assertEquals(ui.spaceM(), panel.getPaddingTop());
@@ -419,6 +421,130 @@ public class HomeUiTest {
         } finally {
             mainController.pause().stop().destroy();
         }
+    }
+
+    @Test
+    public void userNamesLabelsValuesAndFilterChipsStayVerbatimAcrossLanguages() throws Exception {
+        AppUi ui = new AppUi(activity, theme);
+        long id = TrackerJsonRepository.saveTracker(db, -1,
+                "{\"name\":\"Standard\",\"fields\":[{\"key\":\"text\",\"label\":\"Text\",\"type\":\"string\"},"
+                        + "{\"key\":\"gewicht\",\"label\":\"Gewicht\",\"type\":\"string\"}]}", true);
+        Tracker tracker = db.readTracker(id);
+        Session session = db.session(db.createSession(id));
+        db.saveRecords(session, java.util.Collections.singletonMap(tracker.fields.get(0).id,
+                java.util.Collections.singletonMap("text", "Standard")));
+        for (String language : new String[]{"de", "en", "es"}) {
+            theme.setLanguage(language);
+            for (boolean tab : new boolean[]{true, false}) {
+                sessionsTab = tab;
+                OverviewOptions options = new OverviewOptions(activity, tab ? "sessions" : "trackers");
+                options.reset();
+                options.save();
+                home = new HomeUi(activity, db, theme, ui, ignored -> {}, ignored -> {}, this::render);
+                render();
+                assertNotNull(text(body, "Standard"));
+                assertNotNull(text(body, tab ? "Text: Standard" : "Text · Gewicht"));
+                button(body, ui.t("Filter")).performClick();
+                AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+                check(dialog, "Standard").performClick();
+                button(dialogView(dialog), String.format(ui.t(tab ? "%d Sessions anzeigen" : "%d Tracker anzeigen"), 1)).performClick();
+                Chip chip = find(body, Chip.class, view -> "Standard".contentEquals(view.getText())).get(0);
+                assertEquals(ui.t("Filter entfernen") + ": Standard", chip.getCloseIconContentDescription().toString());
+                chip.performCloseIconClick();
+            }
+        }
+        // A one-word value must not be translated even when used directly as a preview.
+        assertEquals("Gewicht", ui.text("Gewicht", 14, theme.primaryTextColor(), false).getText().toString());
+        assertEquals("Standard", ui.bodyText("Standard").getText().toString());
+        assertEquals("Text", ui.metaText("Text").getText().toString());
+        assertEquals("Gewicht", ui.outlinedInput("Gewicht", ui.textInput("Gewicht", "Standard", 1)).getHint().toString());
+    }
+
+    @Test
+    @Config(sdk = {23, 34})
+    public void accessibilityMovesPersistOnlyInUnfilteredManualModeAcrossTabsAndLanguages() {
+        AppUi ui = new AppUi(activity, theme);
+        for (String language : new String[]{"de", "en", "es"}) {
+            theme.setLanguage(language);
+            for (boolean tab : new boolean[]{true, false}) {
+                sessionsTab = tab;
+                OverviewOptions options = new OverviewOptions(activity, tab ? "sessions" : "trackers");
+                options.reset();
+                options.save();
+                home = new HomeUi(activity, db, theme, ui, id -> {}, id -> {}, this::render);
+                render();
+                List<Long> before = visibleIds();
+                TextView firstHandle = reorderHandles().get(0);
+                android.view.accessibility.AccessibilityNodeInfo info = firstHandle.createAccessibilityNodeInfo();
+                assertFalse(info.getActionList().stream().anyMatch(action -> action.getId() == R.id.accessibility_move_up));
+                assertTrue(info.getActionList().stream().anyMatch(action -> action.getId() == R.id.accessibility_move_down
+                        && ui.t("Nach unten").contentEquals(action.getLabel())));
+                assertTrue(firstHandle.performAccessibilityAction(R.id.accessibility_move_down, null));
+                assertEquals(before.get(1), visibleIds().get(0));
+                assertEquals(before.get(0), visibleIds().get(1));
+                assertEquals(visibleIds(), tab ? databaseSessionIds() : databaseTrackerIds());
+                assertTrue(firstHandle.performAccessibilityAction(R.id.accessibility_move_up, null));
+                assertEquals(before, visibleIds());
+                assertFalse(firstHandle.performAccessibilityAction(R.id.accessibility_move_up, null));
+                TextView last = reorderHandles().get(reorderHandles().size() - 1);
+                assertFalse(last.performAccessibilityAction(R.id.accessibility_move_down, null));
+                firstHandle.performClick();
+                Dialog menu = ShadowDialog.getLatestDialog();
+                assertTrue(find(dialogView(menu), Button.class, b -> ui.t("Nach oben").contentEquals(b.getText())).isEmpty());
+                button(dialogView(menu), ui.t("Nach unten")).performClick();
+                assertEquals(before.get(0), visibleIds().get(1));
+                List<Long> ordered = new ArrayList<>(visibleIds());
+                options.sort = 1;
+                options.save();
+                home = new HomeUi(activity, db, theme, ui, id -> {}, id -> {}, this::render);
+                render();
+                assertTrue(reorderHandles().isEmpty());
+                assertEquals(ordered, tab ? databaseSessionIds() : databaseTrackerIds());
+                options.reset();
+                options.trackerIds.add(training);
+                options.save();
+                home = new HomeUi(activity, db, theme, ui, id -> {}, id -> {}, this::render);
+                render();
+                assertTrue(reorderHandles().isEmpty());
+                assertEquals(ordered, tab ? databaseSessionIds() : databaseTrackerIds());
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void overviewIconTargetsHaveContextAndAtLeast48DpAtLargeFontSize() {
+        theme.setFontScaleIndex(theme.fontScaleCount() - 1);
+        for (String language : new String[]{"de", "en", "es"}) {
+            theme.setLanguage(language);
+            for (boolean tab : new boolean[]{true, false}) {
+                sessionsTab = tab;
+                render();
+                body.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY));
+                body.layout(0, 0, 320, 640);
+                List<TextView> icons = find(body, TextView.class, view -> "⠿".contentEquals(view.getText())
+                        || "...".contentEquals(view.getText()) || "›".contentEquals(view.getText()));
+                assertFalse(icons.isEmpty());
+                for (TextView icon : icons) {
+                    assertTrue(icon.getWidth() >= 48);
+                    assertTrue(icon.getHeight() >= 48);
+                    assertNotNull(icon.getContentDescription());
+                    assertTrue(icon.getContentDescription().toString().contains(": "));
+                }
+            }
+        }
+    }
+
+    private List<Long> databaseTrackerIds() {
+        List<Long> ids = new ArrayList<>();
+        for (Tracker tracker : db.trackers()) ids.add(tracker.id);
+        return ids;
+    }
+
+    private List<TextView> reorderHandles() {
+        return find(body, TextView.class, view -> "⠿".contentEquals(view.getText()));
     }
 
     private EditText dateField(Dialog dialog, String label) {

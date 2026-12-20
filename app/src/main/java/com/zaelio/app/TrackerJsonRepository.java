@@ -29,6 +29,7 @@ final class TrackerJsonRepository {
     static long saveTracker(TrackingDatabase helper, long id, String json, boolean createNew) throws JSONException {
         SQLiteDatabase db = helper.getWritableDatabase();
         JSONObject root = new JSONObject(json);
+        JsonUtil.validateTracker(root);
         long now = System.currentTimeMillis();
 
         db.beginTransaction();
@@ -48,8 +49,10 @@ final class TrackerJsonRepository {
             trackerValues.put("name", root.getString("name"));
             trackerValues.put("description", root.optString("description", ""));
             trackerValues.put("updatedAt", now);
+            JsonUtil.validateRowText(trackerValues);
             if (createNew) {
                 trackerValues.put("createdAt", now);
+                trackerValues.put("overviewOrder", helper.nextOverviewOrder(db, "trackers"));
                 trackerId = db.insertOrThrow("trackers", null, trackerValues);
             } else {
                 db.update("trackers", trackerValues, "id=?", new String[]{String.valueOf(id)});
@@ -79,8 +82,9 @@ final class TrackerJsonRepository {
                     db.insertOrThrow("fields", null, values);
                 } else {
                     db.update("fields", values, "id=?", new String[]{String.valueOf(existing.id)});
-                    if (!existing.key.equals(key)) {
-                        renameRecordKey(db, existing.id, existing.key, key);
+                    String type = values.getAsString("type");
+                    if (!existing.key.equals(key) || !existing.type.equals(type)) {
+                        updateFieldRecords(db, existing, key, type);
                     }
                 }
             }
@@ -97,17 +101,26 @@ final class TrackerJsonRepository {
         }
     }
 
-    private static void renameRecordKey(SQLiteDatabase db, long fieldId, String oldKey, String newKey) throws JSONException {
+    private static void updateFieldRecords(SQLiteDatabase db, FieldDefinition field, String newKey, String newType) throws JSONException {
         try (Cursor cursor = db.rawQuery("SELECT id,valuesJson FROM field_records WHERE fieldId=?",
-                new String[]{String.valueOf(fieldId)})) {
+                new String[]{String.valueOf(field.id)})) {
             while (cursor.moveToNext()) {
                 JSONObject json = new JSONObject(cursor.getString(1));
-                if (json.has(oldKey)) {
-                    json.put(newKey, json.remove(oldKey));
+                if (!field.type.equals(newType) && json.has(field.key)) {
+                    try {
+                        JsonUtil.validateValue(json.get(field.key), newType);
+                    } catch (JSONException e) {
+                        throw new JSONException("Feldtyp passt nicht zu gespeicherten Werten.");
+                    }
+                }
+                if (field.key.equals(newKey)) continue;
+                if (json.has(field.key)) {
+                    json.put(newKey, json.remove(field.key));
                 }
                 ContentValues values = new ContentValues();
                 values.put("fieldKey", newKey);
                 values.put("valuesJson", json.toString());
+                JsonUtil.validateRowText(values);
                 db.update("field_records", values, "id=?", new String[]{String.valueOf(cursor.getLong(0))});
             }
         }

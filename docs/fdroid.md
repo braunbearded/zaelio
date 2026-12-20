@@ -109,11 +109,19 @@ git commit -m "Add Zaelio"
 git push origin com.zaelio.app
 ```
 
-`scripts/release.sh` bereitet den Versionsbranch und den passenden Fastlane-Changelog
-unter `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` vor. Erst der
+`scripts/release.sh` startet nur von sauberem `main`, der exakt frisch gefetchtem
+`origin/main` entspricht, und bereitet einen neuen Versionsbranch und Fastlane-Changelog
+unter `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` vor. Der Code muss
+über dem Main-/Base-Stand, bekannten kanonischen Versionstags und dem F-Droid-Stand
+liegen; PR-Preview und Merge-Release prüfen dies ebenfalls gegen ihre exakte Base. Erst der
 Merge des Versions-PRs nach `main` erzeugt Tag und signierte Referenz-APK.
 `.github/workflows/release.yml` prüft das Signing-Zertifikat gegen
-`AllowedAPKSigningKeys` und veröffentlicht direkt im Merge-Workflow.
+`AllowedAPKSigningKeys` und veröffentlicht direkt im Merge-Workflow. Alle ausführbaren
+Release-Jobs teilen eine nicht abbrechende Concurrency-Gruppe, keine FIFO-Queue:
+weiterhin nur einen Versions-PR nach dem anderen mergen. Bei Wiederholung bleibt eine
+vorhandene bytegleiche APK unverändert; eine andere APK oder Abfrage-/Downloadfehler
+brechen den Lauf ab. Ein noch fehlendes Asset darf ergänzt werden, niemals `--clobber`.
+Damit wird eine veröffentlichte Referenz-APK nicht durch einen späteren Build ersetzt.
 Der Auslöser ist `pull_request_target: closed` im Default-Branch-Kontext `main`,
 ausschließlich für bereits nach `main` gemergte Versions-PRs desselben Repositorys.
 Der Checkout verwendet den echten Merge-/Squash-Commit und prüft dessen Zugehörigkeit
@@ -126,7 +134,9 @@ bestehen bleiben. Details und optionale Freigaben stehen im README unter
 „Release signieren“; die Environment-Schutzregeln werden nicht durch YAML angelegt.
 
 Danach setzt `scripts/release_ci.py` die F-Droid-Version und den vollständigen
-getaggten Merge-/Squash-Commit-Hash. Die Action lädt die aktualisierte Metadata-Datei
+getaggten Merge-/Squash-Commit-Hash. Niedrigere Codes oder andere Versionen/Hashes bei
+gleichem Code werden ohne Dateiveränderung abgelehnt; identische Updates sind No-ops.
+Die Action lädt die aktualisierte Metadata-Datei
 als Artefakt hoch und erstellt einen separaten Metadaten-Commit auf `main`.
 Branchschutz muss diesen Bot-Push erlauben; andernfalls die Artefakt-Datei per
 separatem PR übernehmen. Das Release bleibt bei einem blockierten Metadaten-Push

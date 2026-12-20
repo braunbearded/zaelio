@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+## 1.0.11
+
+- Reject field type changes that conflict with any saved session value, using the same validation as backup import. Roll back the entire tracker edit, preserve record values/identity/timestamps and allow editor correction/retry with a de/en/es error. Compatible changes, including key renames, keep backups importable; no automatic value conversion or schema change.
+
+- Centralize repeated UI font sizes as nominal semantic SP roles in AppUi and reuse them across overview/filter, editor, session controls and settings previews. Preserve existing sizes, colors, weights and single app/system scaling; test all app font sizes with normal/large system text on API 23/34.
+
+- Scroll overview headings, filter cards/chips and entries together so large text/IME cannot collapse the list viewport. Let navigation labels, editor Add/type controls and the FAB grow for text; keep action/delete dialogs scrollable and filter actions in their separate footer. Preserve editor/session state and record identities across API-36 recreation.
+- Catch oversized legacy SQLite-row read failures in overview, tracker selection/editor and sessions; show localized Retry/Back instead of crashing, keep menu/tab navigation available and leave data untouched. Give worker exports the same safe error without writing the destination.
+- Apply the existing inclusive 16-MiB import-file limit to worker exports before opening/writing the destination; show transfer-size guidance and reject oversized files instead of creating backups the app cannot re-import. Test exact UTF-8/emoji boundary, import and retry with smaller scope; document JVM heap sampling limits. No automatic backup splitting or streaming redesign.
+
+- Batch previous-value prefill only for missing enabled fields and export session records in existing 500-ID chunks, preserving null/missing/default precedence and transaction snapshots. Add query budgets and JVM-only timing/allocation diagnostics; no cache, new index or schema change.
+- Reject new/updated SQLite rows exceeding 1 MiB of combined UTF-8 text, including serialized JSON escapes, before writes. Keep failed inputs editable for retry and roll back complete saves/imports/key migrations; never truncate or automatically alter oversized legacy data. Reproduce native CursorWindow read failures and test boundaries, emoji, roundtrips and rollback on API 23/34.
+
+- Batch tracker/field list reads and visible-session preview records instead of per-row queries; preserve metadata, values, identities and manual order without caches, new indexes or a schema change. Use 500-ID record batches compatible with API 23; add deterministic large-fixture query budgets and JVM-only read/layout diagnostics.
+- Cancel transient filter/calendar drafts on activity recreation instead of restoring an orphaned native datepicker without its owner. Preserve applied filters/sort, release old dialogs and guard stale confirmation callbacks; test fresh picker/Apply in de/en/es, light/dark and across DST on API 23/34.
+- Document measured overview query reductions and keep real-device checks/screenshots pending. Defer F-Droid-stand verification at the user's request; leave existing release guards and metadata unchanged.
+
+- Require release preparation from clean main matching freshly fetched origin/main; reject nonincreasing/out-of-range version codes against exact PR/merge bases, known version tags and F-Droid metadata before signing. Support historical Groovy version syntax and require explicit release-validation or metadata-update mode.
+- Serialize eligible release jobs repository-wide without cancelling active releases. Never replace a published APK on retry: retain byte-identical assets, upload missing assets only and fail on differing binaries or query/download errors. Reject F-Droid downgrades and same-code version/hash conflicts; add executed shell/Git regression checks.
+- Load toolbar, navigation, filter and sorting icons through the existing AppCompat resource loader; preserve API-23/34 light/dark icons and tints while removing four compat lint warnings.
+- Archive the obsolete plan as nonbinding history and document the real API-23/35/36, TalkBack/keyboard and native-theme smoke matrix/result template. Device checks and refreshed screenshots remain pending.
+
+- Synchronize native Material resources, datepicker month names/date formats and light/dark/accent colors with app settings. Preserve settings scroll/tab when language/night changes recreate the activity; retain accent/font crossfades. Resolve System from device resources rather than the app's process-locale override.
+- Use shared contrast-safe accent text/native-primary tones on neutral and soft surfaces across all eight colors in light/dark themes; remove separate hard-coded datepicker palettes. Keep app button fills and their black/white foregrounds unchanged.
+- Show required-field completion hints even on collapsed cards without blocking draft autosave, lifecycle flush or exit. Empty/whitespace text, empty numbers and zero timers are incomplete; numeric zero is valid. Invalid numbers retain their existing error/data-preservation behavior; timer ticks do not trigger extra saves or repeat unchanged completion announcements.
+- Keep all language resources in app bundles without Play Core language downloads; add API-23/34 native locale/palette, settings recreation and required-field regression tests.
+
+- Add contextual accessibility labels for opening, menus, creation, field expansion, numeric adjustments and timer actions; announce selected navigation and expansion state. Increase list action/drag-handle targets and checkbox minimum heights to 48 dp, allowing large-text growth.
+- Offer native Move up/Move down accessibility actions and a tap/keyboard reorder menu using the same swap/persistence path as drag. Keep overview reordering restricted to unfiltered manual mode; preserve editor field/record identity after deletion and reordering.
+- Dispatch ordinary gesture taps through performClick exactly once, never click on drag/cancel/delete-long-press, and remove stale click-suppression state that could swallow the next tap. Make tracker-selection arrows activate their row.
+- Run read-only tests, Android Lint and debug builds for every PR to main, including forks, without duplicate branch builds. Restrict APK artifacts and the API-only preview comment to validated same-repository version PRs; keep signing and release protections unchanged.
+
+- Choose the higher-contrast black/white foreground for filled accent buttons, FAB and selected chips; use theme-aware danger/Stop text, with at least 4.5:1 contrast across all accent colors in light/dark themes.
+- Apply shared 48/56/64-dp minimum heights to session numeric/timer inputs and buttons, use real inputs in the settings preview and allow controls to grow for large text instead of clipping. Keep multiline text growing/scrollable up to 3/6/10 visible lines.
+- Render tracker/field names, descriptions and values verbatim across languages, including overview previews, filter chips, tracker selection, editor summaries, session hints and app-bar titles; translate UI labels explicitly at generic rendering call sites.
+
+- Flush pending session inputs on backgrounding and before activity destruction; retain failed changes for retry, prevent leaving a session after a failed save, and cancel saves/timer callbacks when deleting or leaving it.
+- Preserve the document-picker import/export mode, overview tab and persisted navigation state across activity recreation using AndroidX Activity Result.
+- Enable core-library desugaring for supported Android 6 devices instead of raising the minimum SDK.
+- Validate backup format/version, duplicate source IDs, field definitions, numeric values and session/tracker/field relationships. Reject conflicting known references atomically while continuing to skip unknown references and support recognized single-tracker JSON.
+- Preserve record IDs and creation timestamps on updates, keep new/duplicated/imported trackers at the top of manual ordering, and use monotonic timer timing with one tick chain per running timer.
+- Limit JSON imports to 16 MiB, warn that exports are unencrypted, and explicitly exclude cloud backup and device transfer on Android 12+.
+- Mark destructive menu actions explicitly instead of inferring them from German labels; remove unused editor/menu code and track implemented/deferred recommendations in `todo.md`.
+- Upgrade schema v8 to v9 without resetting data and persist/export/import numeric decimal places. Unsupported older schemas now show an error without deleting data; legacy JSON without decimal places keeps the default of 1.
+- Accept decimal commas and points, reject invalid/non-finite values with field errors, preserve existing records on invalid input, and use exact 64-bit integer adjustments with overflow checks.
+- Debounce tracker-editor saves for 700 ms, flush before exit/backgrounding/recreation (including confirmed deletions still animating), retain stable new field IDs and keep the editor open on failed saves. Old-screen callbacks cannot save a new editor.
+- Move JSON import/export to a recreation-safe worker with its own database helper, fixed per-job mode, duplicate-start prevention, progress and lifecycle-observed results; export a consistent database snapshot.
+- Apply shared system-bar/cutout/keyboard WindowInsets to every activity screen and test API 35/36 navigation/IME inset changes. Added regression tests for migrations, decimal roundtrips, numeric boundaries, editor debounce/retry and background transfer lifecycle.
+- Defer signing-key storage/configuration work from `todo.md` section 3.4 at the user's request; no local keystore or external signing configuration was changed.
+
 ## 1.0.10
 
 - Clarified the standard release path through a matching version branch and same-repository PR into main, with explicit push/PR commands; tags and signed publication remain merge-only.
