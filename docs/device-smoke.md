@@ -1,6 +1,6 @@
 # Manueller Android-/Accessibility-Smoke-Test
 
-**Status: vorbereitet, nicht ausgeführt.** Robolectric-/View-Aktionstests sind kein Ersatz für reale Android-/TalkBack-Prüfungen. Es ist aktuell kein Gerät/Emulator angeschlossen. Punkt 3.4 (Keystore/externe Signing-Konfiguration) gehört nicht zu diesem Prüflauf; F-Droid-Stand-Verifikation ist ebenfalls auf Nutzerwunsch zurückgestellt.
+**Status: teilweise ausgeführt.** Am 21.12.2026 wurde ein begrenzter API-36-Screenshot-/Navigationslauf auf einem headless KVM-Emulator durchgeführt; [Aufnahmeprotokoll und Grenzen](screenshots/README.md). Die vollständige Matrix bleibt offen. Robolectric-/View-Aktionstests und dieser einzelne Screenshotlauf ersetzen keine vollständige Android-/TalkBack-Prüfung. Punkt 3.4 (Keystore/externe Signing-Konfiguration) gehört nicht zu diesem Prüflauf; F-Droid-Stand-Verifikation ist ebenfalls auf Nutzerwunsch zurückgestellt.
 
 ## Vorbereitung
 
@@ -26,7 +26,7 @@ API, Gerät/Image, APK-Hash, Git-Stand, TalkBack-Version, Eingabegerät, Schrift
 |---|---|---|
 | Android 6 / API 23 | Drei-Tasten-Navigation | offen |
 | Android 15 / API 35 | Gesten und Drei-Tasten-Navigation | offen |
-| Android 16 / API 36 | Gesten und Drei-Tasten-Navigation; zusätzlich großes Display/Querformat, falls OS die Portrait-Sperre ignoriert | offen |
+| Android 16 / API 36 | Gesten und Drei-Tasten-Navigation; zusätzlich großes Display/Querformat, falls OS die Portrait-Sperre ignoriert | Nur Screenshot-/Navigations-Teilprüfung mit Gesten/en/Dark/Standardschrift; übrige Fälle offen |
 
 Je verfügbaren Modus normal und mit großer Systemschrift/-anzeige prüfen. Für API 35/36 vorhandenen Cutout oder eine OS-Cutout-Simulation verwenden; auf API 23 als nicht anwendbar protokollieren. Fehlende Hardware/Navigation/Cutouts als „nicht geprüft“, nicht als bestanden erfassen. Einen vorhandenen Screenreader verwenden; keine neue App-Abhängigkeit installieren.
 
@@ -64,6 +64,6 @@ Pro Matrixeintrag und Prüfschritt: `bestanden`, `fehlgeschlagen` oder `nicht ge
 
 | Datum / Gerät / API / APK-Hash | Modus / Sprache / Theme / Schrift / TalkBack | Schritte 1–8 / Ergebnis / Belege |
 |---|---|---|
-| noch nicht ausgeführt | — | alle offen |
+| 21.12.2026 / Pixel-2-AVD / API 36 / [APK-Hash und Bilder](screenshots/README.md) | Gesten / English / Dark, Blau / Default, System 1.0 / TalkBack nicht geprüft | Teile von 1/4/7/8: dargestellte Screens geöffnet, Demo-JSON importiert, Trackerfilter Close/Apply/Chip-Entfernen und getrennte Trackerübersicht geprüft; zusätzlich kurzer Timer-Start/Stop und Feldkonfiguration ohne Wertänderungen. Zwölf Bilder einschließlich der drei Detailmotive gesichtet und für die Galerie ohne Android-Systemleisten zugeschnitten. Crash-Log nach Emulator-Neustart leer. Vollständige Schritte/Matrix weiterhin offen; Container-OOM beim parallelen Testlauf im Aufnahmeprotokoll dokumentiert. |
 
 Separat in GitHub Branchschutz/Rulesets kontrollieren, ob **build** tatsächlich als erforderlicher PR-Check gilt; ohne Zugriff als unverifiziert protokollieren. Keine Signing-Secrets, Release-Environment-Regeln oder lokalen Keys im Rahmen dieses Prüflaufs ändern.

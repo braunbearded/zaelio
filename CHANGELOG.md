@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Limit GitHub release notes to the published version's changelog section, excluding Unreleased and older versions while retaining the signing-certificate fingerprint (#29). Fail before signing if that section is missing or empty; leave the full changelog, Fastlane notes and F-Droid metadata unchanged.
+- Refresh all nine previous documentation screenshots and add an open filter dialog, running timer and expanded decimal-field configuration (twelve documentation images, ten matching Fastlane images). Capture the running Android-16 app, including overview filters/counts, required-field hints, current settings previews, transfer limits and version information; crop Android status/gesture bars without changing app UI. Include reusable fake demo data and capture/check instructions; the full device/accessibility smoke matrix remains open.
 
 ## 1.0.13
 

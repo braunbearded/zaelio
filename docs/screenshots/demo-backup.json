@@ -1,0 +1,77 @@
+{
+  "type": "zaelio-backup",
+  "version": 1,
+  "trackers": [
+    {
+      "id": 1,
+      "name": "Daily check-in",
+      "description": "Demo: a moment to reflect.",
+      "createdAt": 1797705000000,
+      "updatedAt": 1797705000000,
+      "fields": [
+        {"id": 1, "key": "energy", "label": "Energy", "type": "int", "order": 0, "defaultValue": "7", "increment": 1, "decimals": 1, "required": true, "prefillFromPrevious": false},
+        {"id": 2, "key": "note", "label": "Note", "type": "string", "order": 1, "defaultValue": "", "increment": 1, "decimals": 1, "required": false, "prefillFromPrevious": false}
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Mobility",
+      "description": "Demo: easy movement and stretching.",
+      "createdAt": 1797705000000,
+      "updatedAt": 1797705000000,
+      "fields": [
+        {"id": 3, "key": "duration", "label": "Duration", "type": "duration", "order": 0, "defaultValue": "600000", "increment": 1, "decimals": 1, "required": true, "prefillFromPrevious": false},
+        {"id": 4, "key": "note", "label": "Note", "type": "string", "order": 1, "defaultValue": "", "increment": 1, "decimals": 1, "required": false, "prefillFromPrevious": false}
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Strength training",
+      "description": "Demo: sets, load and recovery.",
+      "createdAt": 1797705000000,
+      "updatedAt": 1797843600000,
+      "fields": [
+        {"id": 5, "key": "reps", "label": "Reps", "type": "int", "order": 0, "defaultValue": "8", "increment": 1, "decimals": 1, "required": true, "prefillFromPrevious": true},
+        {"id": 6, "key": "weight", "label": "Weight (kg)", "type": "float", "order": 1, "defaultValue": "20", "increment": 2.5, "decimals": 1, "required": true, "prefillFromPrevious": true},
+        {"id": 7, "key": "note", "label": "Note", "type": "string", "order": 2, "defaultValue": "", "increment": 1, "decimals": 1, "required": true, "prefillFromPrevious": false},
+        {"id": 8, "key": "rest", "label": "Rest", "type": "duration", "order": 3, "defaultValue": "60000", "increment": 1, "decimals": 1, "required": true, "prefillFromPrevious": false}
+      ]
+    }
+  ],
+  "sessions": [
+    {
+      "id": 1,
+      "trackerId": 3,
+      "createdAt": 1797705000000,
+      "updatedAt": 1797705000000,
+      "records": [
+        {"fieldId": 5, "values": {"reps": 8}, "createdAt": 1797705000000, "updatedAt": 1797705000000},
+        {"fieldId": 6, "values": {"weight": 20}, "createdAt": 1797705000000, "updatedAt": 1797705000000},
+        {"fieldId": 7, "values": {"note": "Steady pace"}, "createdAt": 1797705000000, "updatedAt": 1797705000000},
+        {"fieldId": 8, "values": {"rest": 60000}, "createdAt": 1797705000000, "updatedAt": 1797705000000}
+      ]
+    },
+    {
+      "id": 2,
+      "trackerId": 2,
+      "createdAt": 1797753600000,
+      "updatedAt": 1797753600000,
+      "records": [
+        {"fieldId": 3, "values": {"duration": 600000}, "createdAt": 1797753600000, "updatedAt": 1797753600000},
+        {"fieldId": 4, "values": {"note": "Easy morning stretch"}, "createdAt": 1797753600000, "updatedAt": 1797753600000}
+      ]
+    },
+    {
+      "id": 3,
+      "trackerId": 3,
+      "createdAt": 1797843600000,
+      "updatedAt": 1797843600000,
+      "records": [
+        {"fieldId": 5, "values": {"reps": 10}, "createdAt": 1797843600000, "updatedAt": 1797843600000},
+        {"fieldId": 6, "values": {"weight": 22.5}, "createdAt": 1797843600000, "updatedAt": 1797843600000},
+        {"fieldId": 7, "values": {"note": null}, "createdAt": 1797843600000, "updatedAt": 1797843600000},
+        {"fieldId": 8, "values": {"rest": 90000}, "createdAt": 1797843600000, "updatedAt": 1797843600000}
+      ]
+    }
+  ]
+}
