@@ -678,7 +678,13 @@ public final class TrackerFlowUi {
 
         Runnable duplicateAction = () -> {
             try {
+                int insertAt = fieldEditors.indexOf(views) + 1;
                 FieldEditorViews added = addFieldEditor(scrollView, container, fieldEditors, fieldFromViews(views), scheduleSave);
+                container.removeView(added.row);
+                container.addView(added.row, insertAt);
+                fieldEditors.remove(added);
+                fieldEditors.add(insertAt, added);
+                updateChildBottomMargins(container);
                 scrollIntoView(scrollView, added.row);
                 scheduleSave.run();
             } catch (IllegalArgumentException e) {

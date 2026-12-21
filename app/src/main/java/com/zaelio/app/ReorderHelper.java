@@ -1,13 +1,16 @@
 package com.zaelio.app;
 
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewParent;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 
 import androidx.core.view.AccessibilityDelegateCompat;
 import androidx.core.view.ViewCompat;
@@ -21,6 +24,8 @@ import java.util.function.IntConsumer;
 
 final class ReorderHelper {
     private static final long ANIMATION_MS = 140;
+    private static final int AUTO_SCROLL_EDGE_DP = 48;
+    private static final int AUTO_SCROLL_DP_PER_SECOND = 480;
 
     private ReorderHelper() {
     }
@@ -30,13 +35,6 @@ final class ReorderHelper {
     }
 
     static void attach(AppUi ui, View handle, LinearLayout container, View movedView, Runnable onChange, IntConsumer afterSwap) {
-        final float[] startY = new float[1];
-        final float[] consumedY = new float[1];
-        final float[] oldElevation = new float[1];
-        final float[] oldTranslationY = new float[1];
-        final float[] oldTranslationZ = new float[1];
-        final Drawable[] oldBackground = new Drawable[1];
-        final boolean[] dragged = new boolean[1];
         ViewCompat.setAccessibilityDelegate(handle, new AccessibilityDelegateCompat() {
             @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfoCompat info) {
                 super.onInitializeAccessibilityNodeInfo(view, info);
@@ -69,60 +67,140 @@ final class ReorderHelper {
             }
             if (!actions.isEmpty()) ui.showActionMenu("Verschieben", actions.toArray(new AppUi.ActionItem[0]));
         });
-        handle.setOnTouchListener((v, event) -> {
-            int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                disallowParentIntercept(v, true);
-                startY[0] = event.getRawY();
-                consumedY[0] = 0;
-                dragged[0] = false;
-                oldElevation[0] = movedView.getElevation();
-                oldTranslationY[0] = movedView.getTranslationY();
-                oldTranslationZ[0] = movedView.getTranslationZ();
-                oldBackground[0] = movedView.getBackground();
-                movedView.animate().cancel();
-                movedView.setElevation(oldElevation[0] + ui.spaceXl());
-                movedView.setTranslationZ(oldTranslationZ[0] + ui.spaceXl());
-                movedView.setBackground(ui.dragSelectedCard());
-                movedView.setAlpha(0.96f);
-                return true;
-            }
-            if (action == MotionEvent.ACTION_MOVE) {
-                if (Math.abs(event.getRawY() - startY[0]) > ui.spaceS()) dragged[0] = true;
-                float delta = clampEdgeDelta(container, movedView, event.getRawY() - startY[0] - consumedY[0]);
-                movedView.setTranslationY(oldTranslationY[0] + delta);
-                int direction = delta > 0 ? 1 : -1;
-                while (delta != 0) {
-                    int distance = distance(container, movedView, direction);
-                    if (distance <= 0 || Math.abs(delta) <= distance / 2f) {
-                        break;
+        class Drag implements View.OnTouchListener, Runnable, View.OnAttachStateChangeListener {
+            boolean active;
+            boolean dragged;
+            boolean frameScheduled;
+            float startY;
+            float lastY;
+            float consumedY;
+            float oldElevation;
+            float oldTranslationY;
+            float oldTranslationZ;
+            Drawable oldBackground;
+            ScrollView scroll;
+            int startScrollY;
+            long lastFrameAt;
+            final Rect visible = new Rect();
+            final int[] rootLocation = new int[2];
+
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    finish(false);
+                    active = true;
+                    dragged = false;
+                    startY = lastY = event.getRawY();
+                    consumedY = 0;
+                    scroll = scrollAncestor(container);
+                    startScrollY = scroll == null ? 0 : scroll.getScrollY();
+                    oldElevation = movedView.getElevation();
+                    oldTranslationY = movedView.getTranslationY();
+                    oldTranslationZ = movedView.getTranslationZ();
+                    oldBackground = movedView.getBackground();
+                    movedView.animate().cancel();
+                    movedView.setElevation(oldElevation + ui.spaceXl());
+                    movedView.setTranslationZ(oldTranslationZ + ui.spaceXl());
+                    movedView.setBackground(ui.dragSelectedCard());
+                    movedView.setAlpha(0.96f);
+                    disallowParentIntercept(handle, true);
+                    return true;
+                }
+                if (!active) return true;
+                if (action == MotionEvent.ACTION_MOVE) {
+                    lastY = event.getRawY();
+                    if (Math.abs(lastY - startY) > ui.spaceS()) dragged = true;
+                    updatePosition();
+                    if (dragged && scroll != null && !frameScheduled) {
+                        lastFrameAt = SystemClock.uptimeMillis();
+                        frameScheduled = true;
+                        handle.postOnAnimation(this);
                     }
-                    distance = swapSibling(container, movedView, direction);
-                    if (distance <= 0) {
-                        break;
-                    }
-                    if (afterSwap != null) {
-                        afterSwap.accept(direction);
-                    }
-                    consumedY[0] += direction * distance;
-                    delta = clampEdgeDelta(container, movedView, event.getRawY() - startY[0] - consumedY[0]);
-                    movedView.setTranslationY(oldTranslationY[0] + delta);
-                    direction = delta > 0 ? 1 : -1;
-                    onChange.run();
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    boolean click = action == MotionEvent.ACTION_UP && !dragged;
+                    finish(true);
+                    if (click) handle.performClick();
+                } else if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) {
+                    finish(false);
                 }
                 return true;
             }
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                movedView.setElevation(oldElevation[0]);
-                movedView.setTranslationZ(oldTranslationZ[0]);
-                movedView.setBackground(oldBackground[0]);
-                movedView.animate().translationY(oldTranslationY[0]).alpha(1f).setDuration(ANIMATION_MS).start();
-                disallowParentIntercept(v, false);
-                if (action == MotionEvent.ACTION_UP && !dragged[0]) v.performClick();
-                return true;
+
+            private void updatePosition() {
+                float travel = lastY - startY + (scroll == null ? 0 : scroll.getScrollY() - startScrollY);
+                float delta = clampEdgeDelta(container, movedView, travel - consumedY);
+                movedView.setTranslationY(oldTranslationY + delta);
+                int direction = delta > 0 ? 1 : -1;
+                while (delta != 0) {
+                    int distance = distance(container, movedView, direction);
+                    if (distance <= 0 || Math.abs(delta) <= distance / 2f) break;
+                    distance = swapSibling(container, movedView, direction);
+                    if (distance <= 0) break;
+                    if (afterSwap != null) afterSwap.accept(direction);
+                    consumedY += direction * distance;
+                    delta = clampEdgeDelta(container, movedView, travel - consumedY);
+                    movedView.setTranslationY(oldTranslationY + delta);
+                    direction = delta > 0 ? 1 : -1;
+                    onChange.run();
+                }
             }
-            return false;
-        });
+
+            @Override public void run() {
+                frameScheduled = false;
+                if (!active || !dragged || scroll == null || !handle.isShown()
+                        || !scroll.getGlobalVisibleRect(visible)) return;
+                scroll.getRootView().getLocationOnScreen(rootLocation);
+                float y = lastY - rootLocation[1];
+                int edge = Math.min(ui.px(AUTO_SCROLL_EDGE_DP), visible.height() / 2);
+                int direction = y < visible.top + edge ? -1 : y > visible.bottom - edge ? 1 : 0;
+                if (direction == 0 || !scroll.canScrollVertically(direction)) return;
+                long now = SystemClock.uptimeMillis();
+                // Bound catch-up after a stalled frame instead of jumping through the list.
+                long elapsed = Math.max(1, Math.min(32, now - lastFrameAt));
+                int pixels = Math.max(1, Math.round(ui.px(AUTO_SCROLL_DP_PER_SECOND) * elapsed / 1000f));
+                lastFrameAt = now;
+                int before = scroll.getScrollY();
+                scroll.scrollBy(0, direction * pixels);
+                if (before == scroll.getScrollY()) return;
+                updatePosition();
+                frameScheduled = true;
+                handle.postOnAnimation(this);
+            }
+
+            private void finish(boolean animate) {
+                if (!active) return;
+                active = false;
+                handle.removeCallbacks(this);
+                frameScheduled = false;
+                movedView.setElevation(oldElevation);
+                movedView.setTranslationZ(oldTranslationZ);
+                movedView.setBackground(oldBackground);
+                movedView.animate().cancel();
+                if (animate) {
+                    movedView.animate().translationY(oldTranslationY).alpha(1f).setDuration(ANIMATION_MS).start();
+                } else {
+                    movedView.setTranslationY(oldTranslationY);
+                    movedView.setAlpha(1f);
+                }
+                disallowParentIntercept(handle, false);
+            }
+
+            @Override public void onViewAttachedToWindow(View view) { }
+
+            @Override public void onViewDetachedFromWindow(View view) {
+                finish(false);
+            }
+        }
+        Drag drag = new Drag();
+        handle.setOnTouchListener(drag);
+        handle.addOnAttachStateChangeListener(drag);
+    }
+
+    private static ScrollView scrollAncestor(View view) {
+        for (ViewParent parent = view.getParent(); parent != null; parent = parent.getParent()) {
+            if (parent instanceof ScrollView) return (ScrollView) parent;
+        }
+        return null;
     }
 
     private static boolean moveAccessible(View handle, LinearLayout container, View movedView, int direction,

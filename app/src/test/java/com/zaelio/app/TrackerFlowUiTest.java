@@ -13,6 +13,7 @@ import android.app.Dialog;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
@@ -20,6 +21,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.checkbox.MaterialCheckBox;
@@ -338,16 +340,18 @@ public class TrackerFlowUiTest {
         chooseFieldAction(0, "Kopieren");
 
         Tracker copied = db.readTracker(tracker.id);
-        FieldDefinition copy = copied.fields.get(4);
+        FieldDefinition copy = copied.fields.get(1);
+        assertEquals(tracker.fields.get(0).id, copied.fields.get(0).id);
+        assertEquals(tracker.fields.get(1).id, copied.fields.get(2).id);
         assertNotEquals(tracker.fields.get(0).id, copy.id);
         assertEquals(tracker.fields.get(0).label, copy.label);
         assertEquals(tracker.fields.get(0).type, copy.type);
         assertFalse(db.records(session.id).containsKey(copy.id));
-        fieldNames().get(4).setText("Kopie");
+        fieldNames().get(1).setText("Kopie");
         idleEditor();
-        assertEquals(copy.id, db.readTracker(tracker.id).fields.get(4).id);
+        assertEquals(copy.id, db.readTracker(tracker.id).fields.get(1).id);
         assertEquals(2, db.recordCount(session.id));
-        chooseFieldAction(4, "Löschen");
+        chooseFieldAction(1, "Löschen");
         shadowOf(Looper.getMainLooper()).idleFor(DeleteGestureHelper.REMOVE_AFTER_DELETE_MS, TimeUnit.MILLISECONDS);
         assertEquals(4, db.readTracker(tracker.id).fields.size());
         assertEquals(2, db.recordCount(session.id));
@@ -361,6 +365,118 @@ public class TrackerFlowUiTest {
         assertFalse(db.records(session.id).containsKey(tracker.fields.get(0).id));
         assertEquals(22, new JSONObject(db.records(session.id).get(tracker.fields.get(1).id).valuesJson).getInt("zusatzgewicht"));
         assertNotNull(db.session(session.id));
+    }
+
+    @Test
+    public void repeatedCopiesFollowOriginalAfterReorderAndDeletionAndKeepExistingCopyRecords() throws Exception {
+        flow.createTracker();
+        for (int i = 0; i < 4; i++) {
+            find(Button.class, button -> "Feld hinzufügen".contentEquals(button.getText())).get(0).performClick();
+            fieldNames().get(i).setText("Feld " + i);
+        }
+        idleEditor();
+        Tracker tracker = db.trackers().get(0);
+        Session session = db.session(db.createSession(tracker.id));
+        Map<Long, Map<String, Object>> values = new HashMap<>();
+        for (FieldDefinition field : tracker.fields) values.put(field.id, Collections.singletonMap(field.key, "value-" + field.id));
+        db.saveRecords(session, values);
+        Map<Long, FieldRecord> before = db.records(session.id);
+        chooseFieldAction(1, "Kopieren");
+        Tracker saved = db.readTracker(tracker.id);
+        FieldDefinition firstCopy = saved.fields.get(2);
+        assertEquals(tracker.fields.get(1).id, saved.fields.get(1).id);
+        assertNotEquals(tracker.fields.get(1).id, firstCopy.id);
+        db.saveRecords(session, Collections.singletonMap(firstCopy.id, Collections.singletonMap(firstCopy.key, "copy value")));
+        before.put(firstCopy.id, db.records(session.id).get(firstCopy.id));
+        chooseFieldAction(1, "Kopieren");
+        saved = db.readTracker(tracker.id);
+        long secondCopyId = saved.fields.get(2).id;
+        assertNotEquals(firstCopy.id, secondCopyId);
+        assertEquals(firstCopy.id, saved.fields.get(3).id);
+        assertFalse(db.records(session.id).containsKey(secondCopyId));
+
+        chooseFieldAction(0, "Löschen");
+        View originalHandle = find(TextView.class, view -> "⠿".contentEquals(view.getText())).get(0);
+        assertTrue(originalHandle.performAccessibilityAction(R.id.accessibility_move_down, null));
+        idleEditor();
+        chooseFieldAction(1, "Kopieren");
+        saved = db.readTracker(tracker.id);
+        assertEquals(secondCopyId, saved.fields.get(0).id);
+        assertEquals(tracker.fields.get(1).id, saved.fields.get(1).id);
+        assertFalse(before.containsKey(saved.fields.get(2).id));
+        assertEquals(firstCopy.id, saved.fields.get(3).id);
+        assertFalse(db.records(session.id).containsKey(saved.fields.get(2).id));
+        assertEquals(4, db.recordCount(session.id));
+        for (int i = 0; i < saved.fields.size(); i++) {
+            FieldDefinition field = saved.fields.get(i);
+            assertEquals(field.label, fieldNames().get(i).getText().toString());
+            if (!before.containsKey(field.id)) continue;
+            FieldRecord record = db.records(session.id).get(field.id);
+            assertEquals(before.get(field.id).id, record.id);
+            assertEquals(before.get(field.id).createdAt, record.createdAt);
+            assertEquals(before.get(field.id).updatedAt, record.updatedAt);
+            assertEquals(field.id == firstCopy.id ? "copy value" : "value-" + field.id,
+                    new JSONObject(record.valuesJson).getString(field.key));
+        }
+        assertEquals(2, BackupJsonRepository.importAll(db, BackupJsonRepository.exportAll(db)));
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void newTrackerEdgeDragScrollsAndPersistsVisibleFieldOrderWithoutChangingRecords() throws Exception {
+        flow.createTracker();
+        for (int i = 0; i < 12; i++) {
+            find(Button.class, button -> "Feld hinzufügen".contentEquals(button.getText())).get(0).performClick();
+            fieldNames().get(i).setText("Feld " + i);
+        }
+        for (android.widget.ImageView expand : find(android.widget.ImageView.class,
+                view -> view.getContentDescription() != null && view.getContentDescription().toString().startsWith("Feld einklappen"))) {
+            expand.performClick();
+        }
+        idleEditor();
+        Tracker tracker = db.trackers().get(0);
+        Session session = db.session(db.createSession(tracker.id));
+        Map<Long, Map<String, Object>> values = new HashMap<>();
+        for (FieldDefinition field : tracker.fields) values.put(field.id, Collections.singletonMap(field.key, "value-" + field.id));
+        db.saveRecords(session, values);
+        Map<Long, FieldRecord> before = db.records(session.id);
+        measureScreen();
+        ScrollView scroll = find(ScrollView.class, view -> true).get(0);
+        scroll.scrollTo(0, 0);
+        measureScreen();
+        View handle = find(TextView.class, view -> "⠿".contentEquals(view.getText())).get(0);
+        View moved = (View) handle.getParent().getParent();
+        ViewGroup container = (ViewGroup) moved.getParent();
+        int[] location = new int[2];
+        handle.getLocationOnScreen(location);
+        touchAtScreenY(handle, MotionEvent.ACTION_DOWN, location[1] + handle.getHeight() / 2f);
+        scroll.getLocationOnScreen(location);
+        float edge = location[1] + scroll.getHeight() - 2;
+        touchAtScreenY(handle, MotionEvent.ACTION_MOVE, edge);
+        for (int i = 0; i < 60; i++) {
+            shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS);
+            measureScreen();
+        }
+        assertTrue(scroll.getScrollY() > 0);
+        assertTrue(container.indexOfChild(moved) > 3);
+        touchAtScreenY(handle, MotionEvent.ACTION_UP, edge);
+        backAction.run();
+        assertEquals(1, trackerReturns);
+        Tracker saved = db.readTracker(tracker.id);
+        assertEquals(tracker.fields.get(0).id, saved.fields.get(container.indexOfChild(moved)).id);
+        for (int i = 0; i < saved.fields.size(); i++) {
+            FieldDefinition field = saved.fields.get(i);
+            assertEquals(field.label, fieldNames().get(i).getText().toString());
+            FieldRecord record = db.records(session.id).get(field.id);
+            assertEquals(before.get(field.id).id, record.id);
+            assertEquals(before.get(field.id).createdAt, record.createdAt);
+            assertEquals(before.get(field.id).updatedAt, record.updatedAt);
+            assertEquals(before.get(field.id).valuesJson, record.valuesJson);
+        }
+        db.close();
+        db = new TrackingDatabase(context);
+        assertEquals(JsonUtil.trackerToJson(saved), JsonUtil.trackerToJson(db.readTracker(tracker.id)));
     }
 
     @Test
@@ -1149,6 +1265,16 @@ public class TrackerFlowUiTest {
         touch(handle, MotionEvent.ACTION_MOVE, delta);
         touch(handle, MotionEvent.ACTION_UP, delta);
         idleEditor();
+    }
+
+    private void touchAtScreenY(View view, int action, float rawY) {
+        int[] location = new int[2];
+        view.getLocationOnScreen(location);
+        MotionEvent event = MotionEvent.obtain(0, SystemClock.uptimeMillis(), action,
+                location[0] + view.getWidth() / 2f, rawY, 0);
+        event.offsetLocation(-location[0], -location[1]);
+        view.dispatchTouchEvent(event);
+        event.recycle();
     }
 
     private void touch(View view, int action, float y) {
