@@ -43,6 +43,24 @@ jobs:
           git merge-base --is-ancestor "$RELEASE_SHA" origin/main
           python3 scripts/release_ci.py "$VERSION_BRANCH" --base-ref "$RELEASE_SHA^1" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare release notes
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+
+          version = os.environ['RELEASE_VERSION']
+          sections = re.split(r'^##[ \t]+', Path('CHANGELOG.md').read_text(encoding='utf-8'), flags=re.MULTILINE)
+          section = next((part for part in sections[1:] if part.split('\n')[0].strip() == version), '')
+          notes = '\n'.join(section.split('\n')[1:]).strip()
+          if not notes:
+              raise SystemExit(f'Missing changelog for version {version}')
+          Path('release-notes.md').write_text(f'## {version}\n\n{notes}\n', encoding='utf-8')
+          PY
+
       - name: Test release tooling
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 
@@ -70,12 +88,9 @@ jobs:
           signing_sha256=$("$apksigner" verify --print-certs app/build/outputs/apk/release/zaelio.apk | sed -n 's/.*SHA-256 digest: //p')
           expected_sha256=$(awk '/AllowedAPKSigningKeys:/ { sub(/.*AllowedAPKSigningKeys:[[:space:]]*/, ""); if ($0 != "") { print; exit } getline; gsub(/^[[:space:]-]*/, ""); print; exit }' docs/fdroiddata/com.zaelio.app.yml)
           test "$signing_sha256" = "$expected_sha256"
-          {
-            cat CHANGELOG.md
-            # Literal Markdown fences, not shell substitution.
-            # shellcheck disable=SC2016
-            printf '\n## APK signing certificate\n\n```text\n%s\n```\n' "$signing_sha256"
-          } > release-notes.md
+          # Literal Markdown fences, not shell substitution.
+          # shellcheck disable=SC2016
+          printf '\n## APK signing certificate\n\n```text\n%s\n```\n' "$signing_sha256" >> release-notes.md
           echo "APK signing certificate SHA-256: $signing_sha256" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Tag merged commit and publish release

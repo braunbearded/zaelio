@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Limit GitHub release notes to the published version's changelog section, excluding Unreleased and older versions while retaining the signing-certificate fingerprint (#29). Fail before signing if that section is missing or empty; leave the full changelog, Fastlane notes and F-Droid metadata unchanged.
+
 ## 1.0.13
 
 - Auto-scroll long tracker-field and manual overview lists while a dragged handle is held near the visible top/bottom edge. Keep the row aligned with the pointer and reuse adjacent-swap/save callbacks; stop on release, cancel, an additional pointer or screen detach.
