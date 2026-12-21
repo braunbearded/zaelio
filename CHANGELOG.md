@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refresh all nine previous documentation screenshots and add an open filter dialog, running timer and expanded decimal-field configuration (twelve documentation images, ten matching Fastlane images). Capture the running Android-16 app, including overview filters/counts, required-field hints, current settings previews, transfer limits and version information; crop Android status/gesture bars without changing app UI. Include reusable fake demo data and capture/check instructions; the full device/accessibility smoke matrix remains open.
+
 ## 1.0.13
 
 - Auto-scroll long tracker-field and manual overview lists while a dragged handle is held near the visible top/bottom edge. Keep the row aligned with the pointer and reuse adjacent-swap/save callbacks; stop on release, cancel, an additional pointer or screen detach.

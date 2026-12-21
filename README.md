@@ -96,11 +96,15 @@ Alle Activity-Screens berücksichtigen echte WindowInsets für Status-/Navigatio
 
 ## 📱 Screenshots
 
+Aktuelle Aufnahmen von **Zaelio 1.0.13 (14)** auf Android 16 / API 36, Englisch, Dark/Blau, mit ausschließlich erfundenen Demodaten. Die Galerie zeigt nur den Appbereich, ohne Android-Status-/Gestenleiste. [Aufnahmeprotokoll, Bildabgleich und Wiederholung](docs/screenshots/README.md).
+
 | Sessions | In Session | Tracker Editor | Settings |
 |---|---|---|---|
-| ![Session overview](docs/screenshots/session-overview.png) | ![Session in progress](docs/screenshots/in-session.png) | ![Edit tracker](docs/screenshots/edit-tracker.png) | ![Settings](docs/screenshots/settings-menu.png) |
+| <img src="docs/screenshots/session-overview.png" alt="Session overview" width="180"> | <img src="docs/screenshots/in-session.png" alt="Session in progress" width="180"> | <img src="docs/screenshots/edit-tracker.png" alt="Edit tracker" width="180"> | <img src="docs/screenshots/settings-menu.png" alt="Settings" width="180"> |
 | New Session | Trackers | Data Transfer | |
-| ![New session start](docs/screenshots/new-session-start.png) | ![Tracker overview](docs/screenshots/tracker-overview.png) | ![Data transfer](docs/screenshots/data-transfer-menu.png) | |
+| <img src="docs/screenshots/new-session-start.png" alt="New session start" width="180"> | <img src="docs/screenshots/tracker-overview.png" alt="Tracker overview" width="180"> | <img src="docs/screenshots/data-transfer-menu.png" alt="Data transfer" width="180"> | |
+| Filter & Sorting | Running Timer | Field Configuration | |
+| <img src="docs/screenshots/overview-filter.png" alt="Open filter and sorting dialog" width="180"> | <img src="docs/screenshots/session-timer.png" alt="Running session timer with Stop and Reset" width="180"> | <img src="docs/screenshots/field-configuration.png" alt="Expanded decimal field configuration" width="180"> | |
 
 ## 🧰 Benötigte Abhängigkeiten
 
@@ -328,7 +332,7 @@ Aktueller Fokus:
 
 - `scripts/test_release_ci.py` prüft sauberen/frischen Main-Start, nicht steigende/ungültige Codes ohne Branch-/Dateiänderungen, historische Tag-Syntax, Base-/Tag-/F-Droid-Grenzen, gleiche-Commit-Retries und F-Droid-Downgrade-/Hash-Konflikte. `test_release_publish.py` führt den echten Publish-Shellblock mit temporären Git-Repositories und gemocktem `gh` aus: neue/partielle Releases, identische/differierende APKs, Tagkonflikte und Abfrage-/Downloadfehler. Die Tests veröffentlichen nichts im echten Repository.
 
-Reale Geräte-/Accessibility-Prüfung: [docs/device-smoke.md](docs/device-smoke.md) enthält Matrix für API 23/35/36, reproduzierbaren Prüflauf und Ergebnisvorlage. **Vorbereitet, nicht ausgeführt**; Screenshots bleiben bis zur echten Prüfung auf dem bisherigen Stand. `plan.md` ist ausdrücklich ein archivierter historischer Entwurf, keine aktuelle Spezifikation.
+Reale Geräte-/Accessibility-Prüfung: [docs/device-smoke.md](docs/device-smoke.md) enthält Matrix für API 23/35/36, reproduzierbaren Prüflauf und Ergebnisvorlage. Ein begrenzter API-36-Screenshot-/Navigationslauf ist dokumentiert und die Bilder sind aktualisiert; die vollständige Geräte-/TalkBack-/Tastatur-/Insets-Matrix bleibt offen. `plan.md` ist ausdrücklich ein archivierter historischer Entwurf, keine aktuelle Spezifikation.
 
 Die Tests prüfen Verhalten und Regressionen; eine automatische Zeilen-/Branch-Coverage-Auswertung ist aktuell nicht eingerichtet.
 

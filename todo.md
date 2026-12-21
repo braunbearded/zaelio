@@ -97,9 +97,15 @@ Geprüft wurden App-Code, Tests, Ressourcen, Gradle-Konfiguration, Release-Scrip
 - Wiederkehrende nominale SP-Schriftrollen in `AppUi` gebündelt und in gemeinsamen Widgets sowie Overview/Filter, Editor/Dropdowns, Session und Settings-Chips/-Preview eingesetzt. Bestehende Größen/Stile bleiben unverändert, App-Skalierung genau einmal plus native Android-SP-Skalierung; unterschiedliche Rollen bleiben auch bei gleichem Wert getrennt.
 - Native API-23/34-Regression über alle App-Schriftgrößen und normale/doppelte Systemschrift prüft Rollen, tatsächliche Renderer, Session-Controls und Settings-Preview. **156 Android-Tests bestanden**, Debug-Build/Lint erfolgreich (0 Fehler/4 bestehende Warnungen), `git diff --check` sauber. Details und bewusste singuläre Ausnahmen in Abschnitt 4.1; keine anderen offenen Aufgaben umgesetzt.
 
-**Bewusst noch offen:** weitere native Picker-/Extremtext-/Layoutfälle, reale TalkBack-/Tastatur-/Geräte-Smoke-Tests, aktuelle Screenshots und reale Layout-/Peak-Speichermessungen großer Bestände; Datenrettung übergroßer Altzeilen sowie vollständige Teilbackup-Möglichkeit für Bestände über 16 MiB. Externe GitHub-Branchregeln wurden nicht geändert; der gemeinsame Build-Check muss dort für Merge-Zwang als erforderlich markiert werden. **Punkt 3.4 und F-Droid-Stand-Verifikation (9) sind vorerst auf Nutzerwunsch ausgeklammert**, nicht erledigt. Es wurden keine Releases, Commits, Keystore- oder externen Konfigurationsänderungen vorgenommen.
+### Issue #30 – Screenshots aktualisiert (21.12.2026)
 
-### Aktuelle Prüfung nach Umsetzung
+- Alle neun bisherigen Dokumentationsbilder mit der laufenden App verglichen und auf API 36 headless/KVM neu aufgenommen; zusätzlich Filterdialog, laufenden Timer und aufgeklapptes Dezimal-Editorfeld ergänzt. Insgesamt zwölf Bilder und zehn bytegleich synchronisierte Fastlane-Kopien. Filterkarte/Trefferzahl/Chip, Pflichtfeldstatus, Settings-Vorschau, Transferhinweise und About-Version sind aktuell. Veröffentlichte Bilder auf den Appbereich (1080 × 1794, ohne Android-Status-/Gestenleiste) pixelgetreu zugeschnitten; App-Fußleisten bleiben erhalten.
+- Wiederverwendbare Fake-Daten, alter/neuer Bildbefund, APK-/Image-/Git-Stand, Wiederholung und begrenzter Prüfumfang unter `docs/screenshots/README.md`. Keine App-, Schema-, Release-/Signing- oder F-Droid-Stand-Änderung.
+- `testDebugUnitTest --rerun`: **179 bestanden**, 0 Fehler/übersprungen; `assembleDebug` erfolgreich. Im 4-GiB-Container wurde der gleichzeitig laufende Emulator vom OOM-Killer beendet; nach Testende mit 2 GiB Gast-RAM fortgesetzt, Crash-Log leer. Vollständige Geräte-/Accessibility-Matrix bleibt offen.
+
+**Bewusst noch offen:** weitere native Picker-/Extremtext-/Layoutfälle, reale TalkBack-/Tastatur-/Geräte-Smoke-Tests und reale Layout-/Peak-Speichermessungen großer Bestände; Datenrettung übergroßer Altzeilen sowie vollständige Teilbackup-Möglichkeit für Bestände über 16 MiB. Externe GitHub-Branchregeln wurden nicht geändert; der gemeinsame Build-Check muss dort für Merge-Zwang als erforderlich markiert werden. **Punkt 3.4 und F-Droid-Stand-Verifikation (9) sind vorerst auf Nutzerwunsch ausgeklammert**, nicht erledigt. Es wurden keine Releases, Commits, Keystore- oder externen Konfigurationsänderungen vorgenommen.
+
+### Prüfung nach Zusatzfix 4.1 (historisch)
 
 | Prüfung | Ergebnis |
 |---|---|
@@ -562,18 +568,17 @@ Concurrency ist pro Branch geregelt; unterschiedliche Versionsbranches können p
 - [x] **`AGENTS.md` korrigieren:** Datenübertragungs-Screens korrekt `MainActivity` zuordnen.
 - [x] **`I18n.java` in der Projektstruktur dokumentieren.**
 - [x] **Backup-Vertrag präzisieren:** Versionen, Session-only-ID-Zuordnung, übersprungene/widersprüchliche Referenzen, Größenlimit, Klartext und nicht enthaltene Einstellungen beschreiben.
-- [ ] **Screenshots aktualisieren:** Die Session-Übersicht zeigt noch keine neue Filter-/Sortierleiste.
+- [x] **Screenshots aktualisieren (Issue #30):** Zwölf aktuelle API-36-Aufnahmen einschließlich Filterdialog/Timer/Feldkonfiguration, zehn bytegleiche Fastlane-Kopien, Demo-Fixture und Aufnahme-/Vergleichsprotokoll unter `docs/screenshots/README.md`; vollständige Geräte-/Accessibility-Prüfung bleibt offen.
 - [ ] **F-Droid-Stand prüfen – vorerst ausgeklammert:** Auf ausdrücklichen Nutzerwunsch derzeit keine Stand-/Tag-/Merge-Hash-/Buildserver-/Reproduzierbarkeitsprüfung und kein Metadaten-Nachlauf. Nicht erledigt und nicht in die nächsten Fixes aufnehmen, bis wieder freigegeben. Keine Hashes/Fingerprints spekulativ ersetzen; vorhandene Release-Code-/Metadaten-Guards bleiben bestehen.
 
 ---
 
-## Nächste fünf Fixes – Vorschläge nach dem neunten Durchgang
+## Nächste vier Fixes – nach Erledigung von Issue #30
 
 1. **Teilbackups für Bestände über 16 MiB ermöglichen (3.1).** Der jetzige Worker verhindert unimportierbare Dateien, sichert aber nicht automatisch eine zu große Session-Historie. Kleinste Lösung: ausdrücklich ausgewählte Tracker/Session-Zeiträume im vorhandenen Version-1-Format exportieren, nötige Tracker/Felddefinitionen beim Vollbackup mitnehmen und Ausgabegröße vor Writes prüfen. Auswahl/Modus über Dateipicker/Recreation erhalten, Snapshot und atomaren Import bewahren. Erst bei belegtem Bedarf automatische Aufteilung/Streaming erwägen; keinen größeren Import-/Speicher-Freibrief.
 2. **Datenrettung übergroßer Altzeilen vorbereiten (3.1).** Sichere Fehleransicht ist vorhanden; nun ein nachvollziehbares readonly Sicherungs-/Recovery-Vorgehen an einer kopierten Testdatenbank prüfen. Falls eine App-Rettungsfunktion nötig ist, große Texte in CursorWindow-sicheren Chunks lesen und nur nach ausdrücklicher Auswahl separat sichern. Keine automatische Kürzung/Löschung/Änderung oder spekulative Migration; vorhandene Import-Zeilengrenzen nicht heimlich umgehen. Akzeptanz: unveränderte Quelle, vollständige nachprüfbare Rettungsdatei bzw. dokumentierte Grenzen, klare Nutzerentscheidung.
 3. **Native Datepicker und extreme Nutzernamen bei wenig Platz prüfen (5).** Reale Material-Kalender auf API 23/35/36 sowie sehr lange Tracker-/Feldnamen, Appbar-/About-/Transfer-Metadaten in de/en/es bei großer Schrift/kleinen Höhen und IME automatisiert prüfen. Die aktuelle Hauptscreen-Matrix ist kein universeller Text-/Picker-Nachweis. Erst belegte Clipping-/Null-Viewport-Fälle am gemeinsamen Helfer beheben; vollständige Nutzertexte/Accessibility und gespeicherte Navigation erhalten. Portrait-Sperre nicht allein wegen Lint entfernen.
 4. **Reale API-23/35/36-Smoke-Matrix durchführen (5, 8.5).** `docs/device-smoke.md` mit Testgerät/Emulator abarbeiten, einschließlich TalkBack-/Tastaturfokus, großer Listen/Prefill-/Export-/CursorWindow-/Scroll-/Speicherleistung, IME/Cutout und Picker-Abbruchsemantik. Ohne Gerät ausdrücklich offen lassen. Separat Required-`build`-Status in GitHub prüfen, ohne Signing-Punkt 3.4 anzufassen.
-5. **Screenshots erneuern (9).** Nach erfolgreichem Geräteprüflauf aktuelle Übersichten mit Filterkarte/Chips, Editor-Reorder, Session/Pflichtfeldstatus und Settings aus Fake-Daten aufnehmen; README/Fastlane-Abbildungen abgleichen. Keine alten/fiktiven Bilder als heutigen UI-Stand ausgeben; bis dahin vorhandene Bilder unverändert lassen.
 
 **Niedrige Priorität:** Kleine Editor-Bausteine (6.4) und Portrait-Freigabe erst bei konkretem UI-/Wartungsbedarf beziehungsweise nach State-/Layout-Prüfung; keine reine Architektur-/Kosmetik-Runde.
 
